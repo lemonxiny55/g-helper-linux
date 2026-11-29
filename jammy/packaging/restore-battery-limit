@@ -1,0 +1,6 @@
+#!/bin/bash
+set -euo pipefail
+source /usr/lib/ghelper-jammy/hardware-sysfs.sh
+node=$(battery_node)
+[[ -n $node && -w $node ]]
+exec /usr/bin/python3 -I -B /usr/lib/ghelper-jammy/restore-battery-limit.py "$node"

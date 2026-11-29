@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=G-Helper (Jammy)
+Name[zh_CN]=G-Helper（Jammy）
+Comment=Monitor ASUS laptop hardware
+Comment[zh_CN]=监测 ASUS 笔记本硬件状态
+Exec=/usr/bin/ghelper-jammy
+TryExec=/usr/bin/ghelper-jammy
+Icon=ghelper-jammy
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=ASUS;TUF;fan;power;performance;
+StartupWMClass=ghelper
+X-GNOME-UsesNotifications=true

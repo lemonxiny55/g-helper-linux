@@ -1,0 +1,23 @@
+[Unit]
+Description=Restore the saved G-Helper battery threshold for %i
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+User=%i
+ExecStartPre=+/usr/sbin/ghelper-jammy-access boot %i
+ExecStart=/usr/lib/ghelper-jammy/restore-battery-limit
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ReadOnlyPaths=/sys
+ReadWritePaths=-/sys/class/power_supply/BAT0/charge_control_end_threshold
+ReadWritePaths=-/sys/class/power_supply/BAT1/charge_control_end_threshold
+ReadWritePaths=-/sys/class/power_supply/BATC/charge_control_end_threshold
+ReadWritePaths=-/sys/class/power_supply/BATT/charge_control_end_threshold
+
+[Install]
+WantedBy=multi-user.target

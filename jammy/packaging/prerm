@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+case "$1" in
+    remove) /usr/sbin/ghelper-jammy-access disable ;;
+    upgrade|deconfigure) /usr/sbin/ghelper-jammy-access revoke ;;
+esac

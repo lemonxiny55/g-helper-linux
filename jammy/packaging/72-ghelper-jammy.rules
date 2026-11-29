@@ -1,0 +1,2 @@
+ACTION=="add", SUBSYSTEM=="hwmon", DEVPATH=="/devices/platform/asus-nb-wmi/hwmon/hwmon*", ATTR{name}=="asus_custom_fan_curve", RUN+="/usr/sbin/ghelper-jammy-access sync"
+ACTION=="add", SUBSYSTEM=="power_supply", KERNEL=="BAT*", KERNELS=="PNP0C0A:*", ENV{POWER_SUPPLY_TYPE}=="Battery", TEST=="charge_control_end_threshold", RUN+="/usr/sbin/ghelper-jammy-access sync"
