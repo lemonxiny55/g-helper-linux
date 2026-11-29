@@ -1906,7 +1906,12 @@ public partial class MainWindow : Window
         }
 
         int limit = wmi.GetBatteryChargeLimit();
-        if (limit > 0)
+        bool canReadLimit = limit is >= 1 and <= 100;
+        sliderBattery.IsEnabled = canReadLimit;
+        buttonBattery60.IsEnabled = canReadLimit;
+        buttonBattery80.IsEnabled = canReadLimit;
+        buttonBattery100.IsEnabled = canReadLimit;
+        if (canReadLimit && _pendingBatteryEdit == null)
         {
             _updatingBatterySlider = true;
             sliderBattery.Value = limit;
@@ -1914,6 +1919,12 @@ public partial class MainWindow : Window
             labelBatteryLimit.Text = $"{limit}%";
             // Combined header: "Battery Charge Limit: 80%".
             labelBattery.Text = Labels.Format("battery_limit_prefix", limit);
+        }
+        else if (!canReadLimit)
+        {
+            string unavailable = Labels.Get("not_available_short");
+            labelBatteryLimit.Text = unavailable;
+            labelBattery.Text = Labels.Get("battery_limit_unavailable");
         }
 
         // Show discharge/charge rate in battery section header (right side)
@@ -1951,11 +1962,11 @@ public partial class MainWindow : Window
     }
 
     private bool _updatingBatterySlider;
-    private System.Timers.Timer? _batteryDebounce;
+    private IDisposable? _pendingBatteryEdit;
 
     private void SliderBattery_ValueChanged(object? sender, Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e)
     {
-        if (_updatingBatterySlider)
+        if (_updatingBatterySlider || !_layoutReady)
             return;
 
         int limit = (int)e.NewValue;
@@ -1965,39 +1976,17 @@ public partial class MainWindow : Window
         labelBattery.Text = Labels.Format("battery_limit_prefix", limit);
 
         // Debounce the sysfs write - only write 300ms after the user stops dragging
-        _batteryDebounce?.Stop();
-        _batteryDebounce ??= new System.Timers.Timer(300) { AutoReset = false };
-        _batteryDebounce.Elapsed -= BatteryDebounce_Elapsed;
-        _batteryDebounce.Elapsed += BatteryDebounce_Elapsed;
-        _batteryDebounce.Start();
-    }
-
-    private void BatteryDebounce_Elapsed(object? sender, System.Timers.ElapsedEventArgs e)
-    {
-        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-        {
-            int limit = (int)sliderBattery.Value;
-            int actual = Battery.BatteryControl.SetBatteryChargeLimit(limit);
-
-            labelBatteryLimit.Text = $"{actual}%";
-            labelBattery.Text = Labels.Format("battery_limit_prefix", actual);
-
-            if (actual != limit && actual > 0)
-            {
-                _updatingBatterySlider = true;
-                sliderBattery.Value = actual;
-                _updatingBatterySlider = false;
-            }
-        });
+        _pendingBatteryEdit?.Dispose();
+        _pendingBatteryEdit = DispatcherTimer.RunOnce(() => SetBatteryLimit(limit), TimeSpan.FromMilliseconds(300));
     }
 
     private void SetBatteryLimit(int percent)
     {
-        _batteryDebounce?.Stop();
+        _pendingBatteryEdit?.Dispose();
+        _pendingBatteryEdit = null;
         int actual = Battery.BatteryControl.SetBatteryChargeLimit(percent);
-        _updatingBatterySlider = true;
-        sliderBattery.Value = actual;
-        _updatingBatterySlider = false;
+        labelBatteryWriteError.Text = Labels.Get("battery_limit_write_failed");
+        labelBatteryWriteError.IsVisible = actual < 0;
         RefreshBattery();
     }
 

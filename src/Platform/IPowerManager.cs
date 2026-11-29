@@ -10,8 +10,8 @@ public interface IPowerManager
     /// <summary>Enable/disable CPU turbo boost.</summary>
     void SetCpuBoost(bool enabled);
 
-    /// <summary>Get CPU turbo boost state.</summary>
-    bool GetCpuBoost();
+    /// <summary>Get the CPU boost state, or null when the kernel does not expose it.</summary>
+    bool? GetCpuBoost();
 
     /// <summary>Set platform performance profile. "balanced", "performance", "low-power"</summary>
     void SetPlatformProfile(string profile);

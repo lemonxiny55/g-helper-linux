@@ -13,6 +13,13 @@ public static class ResourceExtractorCli
     /// </summary>
     public static int? TryDispatch(string[] args)
     {
+        if (GHelper.Linux.Helpers.AppConfig.IsLocalDeployment && args.Length > 0 &&
+            args[0] is "--install-gpu-helper" or "--apply-system-files" or "--remove-system-files")
+        {
+            Console.Error.WriteLine("System files are managed by the local Jammy deployment.");
+            return 1;
+        }
+
         if (args.Length >= 1 && args[0] == "--extract-helper")
             return ExtractHelper(args);
         if (args.Length >= 1 && args[0] == "--install-gpu-helper")

@@ -257,25 +257,17 @@ public class LinuxSystemIntegration : ISystemIntegration
         {
             Helpers.Logger.WriteLine($"ShowNotification: {title} - {body}");
 
-            // Build notify-send args:
-            // -a "G-Helper"  → app name shown in notification center
-            // -e             → transient (auto-dismiss, won't pile up in history)
-            // -i ICON        → context-appropriate Breeze/freedesktop icon
-            // -h string:x-canonical-private-synchronous:TAG
-            // → same-tagged notifications replace each other (no stacking)
             var tag = title.Replace(" ", "").ToLowerInvariant();
-            var args = $"-a \"G-Helper\" -e -h string:x-canonical-private-synchronous:{tag}";
+            // Ubuntu 22.04 notify-send accepts the synchronous hint but has no -e option.
+            var args = new List<string> { "-a", "G-Helper", "-h", $"string:x-canonical-private-synchronous:{tag}" };
 
             if (iconName != null)
-                args += $" -i {iconName}";
+                args.AddRange(["-i", iconName]);
 
-            args += $" \"{title}\" \"{body}\"";
+            args.AddRange(["--", title, body]);
 
-            var result = SysfsHelper.RunCommand("notify-send", args);
-            if (result == null)
-            {
+            if (SysfsHelper.RunCommandWithTimeout("notify-send", args.ToArray(), 5000) == null)
                 Helpers.Logger.WriteLine("notify-send failed (returned null)");
-            }
         }
         catch (Exception ex)
         {

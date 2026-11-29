@@ -329,6 +329,9 @@ public static class NvidiaProcessScanner
 
     public static bool EnsureHelper()
     {
+        if (Helpers.AppConfig.IsLocalDeployment)
+            return false;
+
         // Cheap re-check on every call: a later install (via the startup
         // system-files prompt or its Install/Repair button) is picked up at once.
         if (File.Exists(HelperPath))
@@ -405,6 +408,9 @@ public static class NvidiaProcessScanner
 
     public static bool RunPkexecInstall()
     {
+        if (Helpers.AppConfig.IsLocalDeployment)
+            return false;
+
         // Under an AppImage, ProcessPath is inside the per-user FUSE mount which
         // root cannot read; resolve a root-runnable copy (deleted on dispose,
         // after pkexec returns).

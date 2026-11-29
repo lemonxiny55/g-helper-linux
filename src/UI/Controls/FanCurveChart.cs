@@ -32,8 +32,8 @@ public class FanCurveChart : Control
     public static readonly StyledProperty<string> FanLabelProperty =
         AvaloniaProperty.Register<FanCurveChart, string>(nameof(FanLabel), "CPU");
 
-    public static readonly StyledProperty<bool> DisabledProperty =
-        AvaloniaProperty.Register<FanCurveChart, bool>(nameof(Disabled), false);
+    public static readonly StyledProperty<bool> FirmwareControlledProperty =
+        AvaloniaProperty.Register<FanCurveChart, bool>(nameof(FirmwareControlled), false);
 
     /// <summary>
     /// 16-byte fan curve: bytes 0-7 = temperatures (°C), bytes 8-15 = fan speeds (%)
@@ -57,12 +57,12 @@ public class FanCurveChart : Control
     }
 
     /// <summary>
-    /// When true, draws a dark overlay with "Firmware control" text and suppresses drag interaction.
+    /// Whether the firmware is controlling this fan. The draft is editable in either state.
     /// </summary>
-    public bool Disabled
+    public bool FirmwareControlled
     {
-        get => GetValue(DisabledProperty);
-        set => SetValue(DisabledProperty, value);
+        get => GetValue(FirmwareControlledProperty);
+        set => SetValue(FirmwareControlledProperty, value);
     }
 
     // Constants
@@ -97,7 +97,7 @@ public class FanCurveChart : Control
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == CurveDataProperty || change.Property == DisabledProperty)
+        if (change.Property == CurveDataProperty || change.Property == FirmwareControlledProperty)
             InvalidateVisual();
     }
 
@@ -125,28 +125,14 @@ public class FanCurveChart : Control
         }
 
         // Fan label
-        var labelText = new FormattedText(FanLabel,
+        string label = FirmwareControlled ? $"{FanLabel} · {Labels.Get("firmware_control")}" : FanLabel;
+        var labelText = new FormattedText(label,
             System.Globalization.CultureInfo.InvariantCulture,
             FlowDirection.LeftToRight,
             new Typeface("Segoe UI, Ubuntu, sans-serif", FontStyle.Normal, FontWeight.SemiBold),
             13, LabelBrush);
         context.DrawText(labelText, new Point(chartArea.Left + 5, 12));
 
-        // Disabled overlay - drawn when firmware is controlling fans (pwm_enable != 1)
-        if (Disabled)
-        {
-            var overlayBrush = new SolidColorBrush(Color.Parse("#CC1C1C1C")); // 80% opaque dark
-            context.FillRectangle(overlayBrush, bounds);
-
-            var overlayText = new FormattedText(Labels.Get("firmware_control"),
-                System.Globalization.CultureInfo.InvariantCulture,
-                FlowDirection.LeftToRight,
-                new Typeface("Segoe UI, Ubuntu, sans-serif", FontStyle.Normal, FontWeight.SemiBold),
-                16, new SolidColorBrush(Color.Parse("#888888")));
-            context.DrawText(overlayText,
-                new Point((bounds.Width - overlayText.Width) / 2,
-                          (bounds.Height - overlayText.Height) / 2));
-        }
     }
 
     private void DrawGrid(DrawingContext context, Rect area)
@@ -243,7 +229,7 @@ public class FanCurveChart : Control
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
-        if (CurveData is not { Length: 16 } || Disabled)
+        if (CurveData is not { Length: 16 } || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
             return;
 
         var pos = e.GetPosition(this);

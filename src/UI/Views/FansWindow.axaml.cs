@@ -32,10 +32,10 @@ public partial class FansWindow : Window
         ApplyLabels();
 
         // Wire up curve change events
-        chartCPU.CurveChanged += (_, curve) => OnCurveChanged(0, curve);
-        chartGPU.CurveChanged += (_, curve) => OnCurveChanged(1, curve);
-        chartMid.CurveChanged += (_, curve) => OnCurveChanged(2, curve);
-        chartXGM.CurveChanged += (_, curve) => OnCurveChanged(3, curve);
+        chartCPU.CurveChanged += (_, _) => labelFanCurveStatus.Text = Labels.Get("fan_curve_draft");
+        chartGPU.CurveChanged += (_, _) => labelFanCurveStatus.Text = Labels.Get("fan_curve_draft");
+        chartMid.CurveChanged += (_, _) => labelFanCurveStatus.Text = Labels.Get("fan_curve_draft");
+        chartXGM.CurveChanged += (_, _) => labelFanCurveStatus.Text = Labels.Get("fan_curve_draft");
 
         _sensorTimer = new DispatcherTimer
         {
@@ -93,7 +93,7 @@ public partial class FansWindow : Window
         {
             labelManualFanStatus.IsVisible = Fan.ManualFanService.Enabled;
             labelManualFanStatus.Text = text;
-            UpdateDisabledState();
+            UpdateFanControlState();
         });
     }
 
@@ -882,8 +882,8 @@ public partial class FansWindow : Window
         InitModeCombo();
         labelMonitorButton.Text = Labels.Get("monitor_button");
         buttonApplyFans.Content = Labels.Get("apply");
-        buttonReset.Content = Labels.Get("reset");
-        buttonDisable.Content = Labels.Get("disable");
+        buttonReset.Content = Labels.Get("fan_curve_discard");
+        buttonDisable.Content = Labels.Get("fan_curve_firmware_button");
         checkApplyFans.Content = Labels.Get("auto_apply");
         Avalonia.Controls.ToolTip.SetTip(checkApplyFans, Labels.Get("auto_apply_fans_tooltip"));
         headerPowerLimits.Text = Labels.Get("power_limits");
@@ -994,43 +994,14 @@ public partial class FansWindow : Window
         if (wmi == null)
             return;
 
-        // Try reading current curves from hardware
-        byte[]? cpuCurve = wmi.GetFanCurve(0);
-        byte[]? gpuCurve = wmi.GetFanCurve(1);
+        chartCPU.CurveData = LoadFanCurve(0);
+        chartGPU.CurveData = LoadFanCurve(1);
 
-        // Fall back to config or defaults if hardware returned no usable data
-        if (!IsValidCurve(cpuCurve))
-        {
-            cpuCurve = Helpers.AppConfig.GetFanConfig(0);
-            if (!IsValidCurve(cpuCurve))
-                cpuCurve = Helpers.AppConfig.GetDefaultCurve(0);
-        }
-
-        if (!IsValidCurve(gpuCurve))
-        {
-            gpuCurve = Helpers.AppConfig.GetFanConfig(1);
-            if (!IsValidCurve(gpuCurve))
-                gpuCurve = Helpers.AppConfig.GetDefaultCurve(1);
-        }
-
-        chartCPU.CurveData = cpuCurve;
-        chartGPU.CurveData = gpuCurve;
-
-        // Mid fan detection - show chart if curve is valid or RPM is readable
-        // (matches Windows G-Helper's InitFans logic)
-        byte[]? midCurve = wmi.GetFanCurve(2);
-        bool hasMidFan = IsValidCurve(midCurve) || wmi.GetFanRpm(2) > 0;
-
+        // Detect the mid fan from hardware even when a saved curve exists.
+        bool hasMidFan = IsValidCurve(wmi.GetFanCurve(2)) || wmi.GetFanRpm(2) > 0;
         if (hasMidFan)
         {
-            if (!IsValidCurve(midCurve))
-            {
-                midCurve = Helpers.AppConfig.GetFanConfig(2);
-                if (!IsValidCurve(midCurve))
-                    midCurve = Helpers.AppConfig.GetDefaultCurve(2);
-            }
-
-            chartMid.CurveData = midCurve;
+            chartMid.CurveData = LoadFanCurve(2);
             chartMid.IsVisible = true;
             // Change third row from Auto to Star so all 3 charts share space equally
             chartGrid.RowDefinitions[2].Height = new Avalonia.Controls.GridLength(1, Avalonia.Controls.GridUnitType.Star);
@@ -1063,9 +1034,20 @@ public partial class FansWindow : Window
             chartXGM.IsVisible = false;
         }
 
+        labelFanCurveStatus.Text = "";
         checkApplyFans.IsChecked = Helpers.AppConfig.IsMode("auto_apply_fans");
 
-        UpdateDisabledState();
+        UpdateFanControlState();
+    }
+
+    private static byte[] LoadFanCurve(int fanIndex)
+    {
+        byte[] saved = Helpers.AppConfig.GetFanConfig(fanIndex);
+        if (IsValidCurve(saved))
+            return saved;
+
+        byte[]? hardware = App.Wmi?.GetFanCurve(fanIndex);
+        return IsValidCurve(hardware) ? hardware! : Helpers.AppConfig.GetDefaultCurve(fanIndex);
     }
 
     /// <summary>
@@ -1090,157 +1072,69 @@ public partial class FansWindow : Window
         return clamped;
     }
 
-    private void OnCurveChanged(int fanIndex, byte[] curve)
-    {
-        // Save to config
-        Helpers.AppConfig.SetFanConfig(fanIndex, curve);
-
-        // Auto-apply if enabled.
-        if (checkApplyFans.IsChecked == true)
-        {
-            if (fanIndex == 3)
-            {
-                try
-                { USB.XGM.SetFan(ClampXgmCurve(curve)); }
-                catch (Exception ex) { Helpers.Logger.WriteLine($"XGM.SetFan: {ex.Message}"); }
-            }
-            else if (!Fan.ManualFanService.Running)
-            {
-                App.Wmi?.SetFanCurve(fanIndex, curve);
-            }
-        }
-    }
-
     private void ButtonApplyFans_Click(object? sender, RoutedEventArgs e)
     {
-        var wmi = App.Wmi;
-        if (wmi == null)
+        if (App.Wmi is not Platform.Linux.LinuxAsusWmi wmi)
             return;
 
-        if (chartCPU.CurveData is { Length: 16 })
+        byte[]?[] curves = chartMid.IsVisible
+            ? [chartCPU.CurveData, chartGPU.CurveData, chartMid.CurveData]
+            : [chartCPU.CurveData, chartGPU.CurveData];
+
+        if (!wmi.TryApplyFanCurves(curves))
         {
-            wmi.SetFanCurve(0, chartCPU.CurveData);
-            Helpers.AppConfig.SetFanConfig(0, chartCPU.CurveData);
+            labelFanCurveStatus.Text = Labels.Get("fan_curve_apply_failed");
+            UpdateFanControlState();
+            return;
         }
 
-        if (chartGPU.CurveData is { Length: 16 })
-        {
-            wmi.SetFanCurve(1, chartGPU.CurveData);
-            Helpers.AppConfig.SetFanConfig(1, chartGPU.CurveData);
-        }
+        for (int i = 0; i < curves.Length; i++)
+            Helpers.AppConfig.SetFanConfig(i, curves[i]!);
 
-        if (chartMid.IsVisible && chartMid.CurveData is { Length: 16 })
+        if (chartXGM.IsVisible && chartXGM.CurveData is { Length: 16 } xgmCurve)
         {
-            wmi.SetFanCurve(2, chartMid.CurveData);
-            Helpers.AppConfig.SetFanConfig(2, chartMid.CurveData);
-        }
-
-        if (chartXGM.IsVisible && chartXGM.CurveData is { Length: 16 })
-        {
-            var clamped = ClampXgmCurve(chartXGM.CurveData);
             try
             {
-                USB.XGM.SetFan(clamped);
-                Helpers.Logger.WriteLine($"XGM fan curve applied: {BitConverter.ToString(clamped)}");
+                USB.XGM.SetFan(ClampXgmCurve(xgmCurve));
+                Helpers.AppConfig.SetFanConfig(3, xgmCurve);
             }
             catch (Exception ex)
             {
                 Helpers.Logger.WriteLine($"XGM.SetFan: {ex.Message}");
             }
-            Helpers.AppConfig.SetFanConfig(3, chartXGM.CurveData);
         }
 
-        UpdateDisabledState();
-        Helpers.Logger.WriteLine("Fan curves applied");
+        labelFanCurveStatus.Text = Labels.Get("fan_curve_applied");
+        UpdateFanControlState();
     }
 
-    private void ButtonReset_Click(object? sender, RoutedEventArgs e)
-    {
-        var wmi = App.Wmi;
-
-        // Phase 1: Reset ALL fans to factory defaults (pwm_enable=3).
-        // Must do all resets before any re-apply because the kernel quirk
-        // causes pwm_enable=3 on one fan to reset ALL fans.
-        byte[]? cpuCurve = wmi?.ResetFanCurveToDefaults(0);
-        byte[]? gpuCurve = wmi?.ResetFanCurveToDefaults(1);
-        byte[]? midCurve = chartMid.IsVisible ? wmi?.ResetFanCurveToDefaults(2) : null;
-
-        // Fall back to hardcoded defaults if kernel reset unsupported
-        if (!IsValidCurve(cpuCurve))
-            cpuCurve = Helpers.AppConfig.GetDefaultCurve(0);
-        if (!IsValidCurve(gpuCurve))
-            gpuCurve = Helpers.AppConfig.GetDefaultCurve(1);
-        if (chartMid.IsVisible && !IsValidCurve(midCurve))
-            midCurve = Helpers.AppConfig.GetDefaultCurve(2);
-
-        // Phase 2: Update UI and save config
-        chartCPU.CurveData = cpuCurve;
-        chartGPU.CurveData = gpuCurve;
-        Helpers.AppConfig.SetFanConfig(0, cpuCurve!);
-        Helpers.AppConfig.SetFanConfig(1, gpuCurve!);
-
-        if (chartMid.IsVisible)
-        {
-            chartMid.CurveData = midCurve;
-            Helpers.AppConfig.SetFanConfig(2, midCurve!);
-        }
-
-        if (chartXGM.IsVisible)
-        {
-            try
-            { USB.XGM.Reset(); }
-            catch (Exception ex) { Helpers.Logger.WriteLine($"XGM.Reset: {ex.Message}"); }
-
-            byte[] xgmCurve = Helpers.AppConfig.GetDefaultCurve(3);
-            chartXGM.CurveData = xgmCurve;
-            Helpers.AppConfig.SetFanConfig(3, xgmCurve);
-        }
-
-        // Phase 3: Re-apply ALL curves as active custom curves (pwm_enable=1).
-        // Done after all resets so no subsequent pwm_enable=3 undoes them.
-        if (cpuCurve is { Length: 16 })
-            wmi?.SetFanCurve(0, cpuCurve);
-        if (gpuCurve is { Length: 16 })
-            wmi?.SetFanCurve(1, gpuCurve);
-        if (chartMid.IsVisible && midCurve is { Length: 16 })
-            wmi?.SetFanCurve(2, midCurve);
-
-        UpdateDisabledState();
-        Helpers.Logger.WriteLine("Fan curves reset to firmware defaults and re-applied");
-    }
+    private void ButtonReset_Click(object? sender, RoutedEventArgs e) => LoadFanCurves();
 
     private void ButtonDisable_Click(object? sender, RoutedEventArgs e)
     {
-        var wmi = App.Wmi;
-        if (wmi == null)
+        if (App.Wmi is not Platform.Linux.LinuxAsusWmi wmi)
             return;
 
-        wmi.DisableFanCurve(0);
-        wmi.DisableFanCurve(1);
-        if (chartMid.IsVisible)
-            wmi.DisableFanCurve(2);
-        UpdateDisabledState();
-
-        Helpers.Logger.WriteLine("Custom fan curves disabled, using firmware defaults");
+        // Stop auto-apply before handing control back to the firmware.
+        checkApplyFans.IsChecked = false;
+        Helpers.AppConfig.SetMode("auto_apply_fans", 0);
+        labelFanCurveStatus.Text = Labels.Get(wmi.TryRestoreFirmwareFans()
+            ? "fan_curve_firmware_restored"
+            : "fan_curve_restore_failed");
+        UpdateFanControlState();
     }
 
-    private void UpdateDisabledState()
+    private void UpdateFanControlState()
     {
         var wmi = App.Wmi;
-        // EC follower reads the curves from config, hwmon pwm_enable is moot
         bool manual = Fan.ManualFanService.Running;
-        bool cpuEnabled = manual || (wmi?.IsFanCurveEnabled(0) ?? false);
-        bool gpuEnabled = manual || (wmi?.IsFanCurveEnabled(1) ?? false);
-        bool midEnabled = manual || !chartMid.IsVisible || (wmi?.IsFanCurveEnabled(2) ?? false);
-        bool anyDisabled = !cpuEnabled || !gpuEnabled || !midEnabled;
+        chartCPU.FirmwareControlled = !manual && !(wmi?.IsFanCurveEnabled(0) ?? false);
+        chartGPU.FirmwareControlled = !manual && !(wmi?.IsFanCurveEnabled(1) ?? false);
+        chartMid.FirmwareControlled = !manual && !(wmi?.IsFanCurveEnabled(2) ?? false);
 
-        chartCPU.Disabled = !cpuEnabled;
-        chartGPU.Disabled = !gpuEnabled;
-        if (chartMid.IsVisible)
-            chartMid.Disabled = !midEnabled;
-
-        // Toggle button visual - accent border when disabled (active state)
-        buttonDisable.BorderBrush = anyDisabled ? AccentBrush : TransparentBrush;
+        bool firmware = chartCPU.FirmwareControlled && chartGPU.FirmwareControlled
+            && (!chartMid.IsVisible || chartMid.FirmwareControlled);
+        buttonDisable.BorderBrush = firmware ? AccentBrush : TransparentBrush;
         buttonDisable.BorderThickness = new Avalonia.Thickness(2);
     }
 
@@ -1530,19 +1424,17 @@ public partial class FansWindow : Window
 
     private void RefreshBoostButton()
     {
-        var power = App.Power;
-        if (power == null)
-            return;
-
-        bool boostEnabled = power.GetCpuBoost();
+        bool? boostEnabled = App.Power?.GetCpuBoost();
+        buttonBoostOn.IsEnabled = boostEnabled.HasValue;
+        buttonBoostOff.IsEnabled = boostEnabled.HasValue;
         SetBoostButtonState(boostEnabled);
     }
 
-    private void SetBoostButtonState(bool boostOn)
+    private void SetBoostButtonState(bool? boostOn)
     {
-        buttonBoostOn.BorderBrush = boostOn ? AccentBrush : TransparentBrush;
+        buttonBoostOn.BorderBrush = boostOn == true ? AccentBrush : TransparentBrush;
         buttonBoostOn.BorderThickness = new Avalonia.Thickness(2);
-        buttonBoostOff.BorderBrush = !boostOn ? AccentBrush : TransparentBrush;
+        buttonBoostOff.BorderBrush = boostOn == false ? AccentBrush : TransparentBrush;
         buttonBoostOff.BorderThickness = new Avalonia.Thickness(2);
     }
 

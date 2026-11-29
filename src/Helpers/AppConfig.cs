@@ -33,6 +33,9 @@ internal partial class ConfigJsonContext : JsonSerializerContext { }
 /// </summary>
 public static class AppConfig
 {
+    // This Jammy build is maintained by the local install and uninstall scripts.
+    internal static bool IsLocalDeployment => true;
+
     // ConfigDir/ConfigFile/BackupFile are intentionally NOT readonly so the
     // C# test harness can redirect them at runtime via ResetForTest(...).
     // In production they are written once at static-ctor time and never

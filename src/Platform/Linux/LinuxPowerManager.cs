@@ -6,6 +6,7 @@ namespace GHelper.Linux.Platform.Linux;
 /// </summary>
 public class LinuxPowerManager : IPowerManager
 {
+    private const string CpuFreqBoostPath = "/sys/devices/system/cpu/cpufreq/boost";
     private readonly string? _batteryDir;
     private readonly string? _acDir;
     private Thread? _powerMonitorThread;
@@ -115,32 +116,16 @@ public class LinuxPowerManager : IPowerManager
             return;
         }
 
-        // Generic cpufreq boost
-        var boostPath = "/sys/devices/system/cpu/cpufreq/boost";
-        if (SysfsHelper.Exists(boostPath))
-        {
-            SysfsHelper.WriteInt(boostPath, enabled ? 1 : 0);
-            return;
-        }
-
-        // AMD pstate
-        var amdPath = "/sys/devices/system/cpu/amd_pstate/status";
-        if (SysfsHelper.Exists(amdPath))
-        {
-            // AMD pstate boost is per-CPU via cpufreq/boost
-            SysfsHelper.WriteInt("/sys/devices/system/cpu/cpufreq/boost", enabled ? 1 : 0);
-        }
+        if (SysfsHelper.Exists(CpuFreqBoostPath))
+            SysfsHelper.WriteInt(CpuFreqBoostPath, enabled ? 1 : 0);
     }
 
-    public bool GetCpuBoost()
+    public bool? GetCpuBoost()
     {
-        // Intel pstate
         var intelPath = Path.Combine(SysfsHelper.IntelPstate, "no_turbo");
-        if (SysfsHelper.Exists(intelPath))
-            return SysfsHelper.ReadInt(intelPath, 0) == 0; // 0 = boost enabled
-
-        // Generic
-        return SysfsHelper.ReadInt("/sys/devices/system/cpu/cpufreq/boost", 1) == 1;
+        bool intel = SysfsHelper.Exists(intelPath);
+        int value = SysfsHelper.ReadInt(intel ? intelPath : CpuFreqBoostPath, -1);
+        return value is 0 or 1 ? value == (intel ? 0 : 1) : null;
     }
 
     public void SetPlatformProfile(string profile)

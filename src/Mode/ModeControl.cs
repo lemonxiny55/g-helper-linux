@@ -424,15 +424,11 @@ public class ModeControl
         if (wmi == null)
             return;
 
-        int fanCount = wmi.FanCount;
-        for (int fan = 0; fan < fanCount; fan++)
+        if (wmi is Platform.Linux.LinuxAsusWmi asus)
         {
-            byte[] curve = Helpers.AppConfig.GetFanConfig(fan);
-            if (curve.Length == 16)
-            {
-                wmi.SetFanCurve(fan, curve);
-                Helpers.Logger.WriteLine($"AutoFans: Applied fan {fan} curve for mode {mode}");
-            }
+            var curves = Enumerable.Range(0, asus.FanCount).Select(Helpers.AppConfig.GetFanConfig).ToArray();
+            if (asus.TryApplyFanCurves(curves))
+                Helpers.Logger.WriteLine($"AutoFans: applied fan curves for mode {mode}");
         }
 
         // XG Mobile dock GPU fan (fan index 3) lives on the dock's HID bus,

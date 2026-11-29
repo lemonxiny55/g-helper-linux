@@ -1,6 +1,6 @@
 # G-Helper Linux udev rules for non-root access to hardware controls
 # Install: sudo cp 90-ghelper.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules
-# Version: VERSION_PLACEHOLDER
+# Version: 1.0.101
 #
 # The file is organised in #@section blocks. The in-app installer writes a
 # filtered copy that only contains the blocks relevant to this machine

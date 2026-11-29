@@ -163,7 +163,7 @@ public sealed class FakePowerManager : IPowerManager
     public bool IsOnAcPower() => OnAc;
 
     public void SetCpuBoost(bool enabled) { }
-    public bool GetCpuBoost() => true;
+    public bool? GetCpuBoost() => true;
     public void SetPlatformProfile(string profile) { }
     public string GetPlatformProfile() => "balanced";
     public string[] GetPlatformProfileChoices() => Array.Empty<string>();

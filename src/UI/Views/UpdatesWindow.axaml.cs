@@ -65,6 +65,7 @@ public partial class UpdatesWindow : Window
     public UpdatesWindow()
     {
         InitializeComponent();
+        systemFilesHeader.IsVisible = !Helpers.AppConfig.IsLocalDeployment;
 
         Labels.LanguageChanged += ApplyLabels;
         ApplyLabels();
@@ -110,6 +111,9 @@ public partial class UpdatesWindow : Window
 
     private async void RefreshSystemFiles()
     {
+        if (Helpers.AppConfig.IsLocalDeployment)
+            return;
+
         try
         {
             // One background status pass (spawns a sudo probe, hashes every
@@ -582,9 +586,10 @@ public partial class UpdatesWindow : Window
         // Check for G-Helper Linux self-update
         panelSelfUpdate.Children.Clear();
         panelSelfUpdate.Children.Add(labelSelfUpdateStatus);
-        labelSelfUpdateStatus.Text = Labels.Get("checking_updates");
+        labelSelfUpdateStatus.Text = Labels.Get(Helpers.AppConfig.IsLocalDeployment ? "local_deployment_update" : "checking_updates");
         labelSelfUpdateStatus.Foreground = ColorDim;
-        Task.Run(async () => await CheckSelfUpdateAsync());
+        if (!Helpers.AppConfig.IsLocalDeployment)
+            Task.Run(async () => await CheckSelfUpdateAsync());
 
         if (isLenovo)
         {
@@ -744,6 +749,9 @@ public partial class UpdatesWindow : Window
 
     internal static async Task DownloadAndInstallUpdate(string downloadUrl, Button btn)
     {
+        if (Helpers.AppConfig.IsLocalDeployment)
+            return;
+
         // NixOS: the binary is in the read-only /nix/store and can't be
         // replaced in place; a generic binary wouldn't run anyway. Updating
         // goes through nixos-rebuild instead - see RunNixOSUpdate.
@@ -1433,7 +1441,7 @@ public partial class UpdatesWindow : Window
 
     public static void CheckForUpdateAtStartup(Window owner)
     {
-        if (Helpers.AppConfig.Is("skip_update_prompt"))
+        if (Helpers.AppConfig.IsLocalDeployment || Helpers.AppConfig.Is("skip_update_prompt"))
             return;
 
         Task.Run(async () =>

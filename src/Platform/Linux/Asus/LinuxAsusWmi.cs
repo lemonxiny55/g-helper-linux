@@ -36,6 +36,7 @@ public class LinuxAsusWmi : IHardwareControl
     private volatile bool _eventListening;
     private readonly List<FileStream> _eventStreams = new();  // Track open evdev streams for Dispose()
 
+    private readonly object _fanCurveLock = new();
     private readonly Dictionary<string, int> _lastWrittenInt = new();
     private int _lastThrottlePolicy = int.MinValue;
 
@@ -376,35 +377,89 @@ public class LinuxAsusWmi : IHardwareControl
 
     public void SetFanCurve(int fanIndex, byte[] curve)
     {
-        if (_asusFanCurveHwmonDir == null || curve.Length != 16)
-            return;
+        lock (_fanCurveLock)
+        {
+            if (IsValidFanCurve(curve) && TryStageFanCurve(fanIndex, curve))
+                SetFanCurveMode(fanIndex, 1);
+        }
+    }
 
-        int pwmIndex = fanIndex + 1;
+    public bool TryApplyFanCurves(IReadOnlyList<byte[]?> curves)
+    {
+        if (_asusFanCurveHwmonDir == null || curves.Count != FanCount || !curves.All(IsValidFanCurve))
+            return false;
 
-        // Write all curve data points FIRST.
-        // Each sysfs write to auto_point files updates the in-kernel fan_curve_data struct
-        // and sets data->enabled = false (preventing premature writes to EC).
-        // Kernel 7.4+ rejects falling curves: never write a point below the previous one.
-        int temp = 0, fan = 0;
+        lock (_fanCurveLock)
+        {
+            // Stage both curves before either is activated. A point write clears
+            // the kernel's enabled flag, and is not sent to the firmware yet.
+            bool applied = Enumerable.Range(0, curves.Count)
+                .All(index => TryStageFanCurve(index, curves[index]!))
+                && Enumerable.Range(0, curves.Count).All(index => SetFanCurveMode(index, 1))
+                && Enumerable.Range(0, curves.Count).All(IsFanCurveEnabled);
+            if (!applied)
+            {
+                bool restored = TryRestoreFirmwareFans();
+                Helpers.Logger.WriteLine($"Fan curve batch failed; firmware restore verified: {restored}");
+            }
+            return applied;
+        }
+    }
+
+    public bool TryRestoreFirmwareFans()
+    {
+        if (_asusFanCurveHwmonDir == null)
+            return false;
+
+        lock (_fanCurveLock)
+        {
+            bool restored = true;
+            for (int index = 0; index < FanCount; index++)
+                restored &= SetFanCurveMode(index, 2);
+
+            for (int index = 0; index < FanCount; index++)
+                restored &= SysfsHelper.ReadInt(FanCurvePath(index, "enable")) == 2;
+            return restored;
+        }
+    }
+
+    private static bool IsValidFanCurve(byte[]? curve)
+    {
+        if (curve is not { Length: 16 } || curve[0] == 0)
+            return false;
+
         for (int i = 0; i < 8; i++)
         {
-            temp = Math.Max(temp, curve[i]);
-            fan = Math.Max(fan, curve[8 + i]);
-            // Temperature: asus_custom_fan_curve sysfs uses raw degrees (NOT millidegrees)
-            SysfsHelper.WriteInt(
-                Path.Combine(_asusFanCurveHwmonDir, $"pwm{pwmIndex}_auto_point{i + 1}_temp"),
-                temp);
-
-            // Percentage 0-100 → PWM 0-255
-            SysfsHelper.WriteInt(
-                Path.Combine(_asusFanCurveHwmonDir, $"pwm{pwmIndex}_auto_point{i + 1}_pwm"),
-                fan * 255 / 100);
+            if (curve[i] > 100 || curve[8 + i] > 100)
+                return false;
+            if (i > 0 && (curve[i] < curve[i - 1] || curve[8 + i] < curve[7 + i]))
+                return false;
         }
-
-        // Enable custom curve: pwm_enable=1 sets data->enabled=true and calls
-        // fan_curve_write() which pushes the curve to the EC via WMI DEVS method.
-        SysfsHelper.WriteInt(Path.Combine(_asusFanCurveHwmonDir, $"pwm{pwmIndex}_enable"), 1);
+        return true;
     }
+
+    private bool TryStageFanCurve(int fanIndex, byte[] curve)
+    {
+        if (_asusFanCurveHwmonDir == null)
+            return false;
+
+        for (int i = 0; i < 8; i++)
+        {
+            // The 6.8 driver floors PWM * 100 / 255 when sending it to the EC.
+            // Round up here to preserve the user-selected whole percentage.
+            int pwm = (curve[8 + i] * 255 + 99) / 100;
+            if (!SysfsHelper.WriteInt(FanCurvePath(fanIndex, $"auto_point{i + 1}_temp"), curve[i])
+                || !SysfsHelper.WriteInt(FanCurvePath(fanIndex, $"auto_point{i + 1}_pwm"), pwm))
+                return false;
+        }
+        return true;
+    }
+
+    private string FanCurvePath(int fanIndex, string suffix)
+        => Path.Combine(_asusFanCurveHwmonDir!, $"pwm{fanIndex + 1}_{suffix}");
+
+    private bool SetFanCurveMode(int fanIndex, int mode)
+        => SysfsHelper.WriteInt(FanCurvePath(fanIndex, "enable"), mode);
 
     public void DisableFanCurve(int fanIndex)
     {
@@ -444,7 +499,9 @@ public class LinuxAsusWmi : IHardwareControl
 
     public void EnsureManualFanMode()
     {
-        if (_asusFanCurveHwmonDir == null)
+        // The local launcher grants fan access independently of power limits.
+        // A power-limit request must not activate unselected fan curves.
+        if (Helpers.AppConfig.IsLocalDeployment || _asusFanCurveHwmonDir == null)
             return;
 
         // Write pwm_enable=1 for each fan to set FANM=4 in the EC.

@@ -157,10 +157,8 @@ if command -v cc &>/dev/null; then
             if clang -O2 -g -Wall -target bpf -D__TARGET_ARCH_x86 \
                      -c bpf/ghelper_gpublock.bpf.c -o bpf/ghelper_gpublock.bpf.o 2>/dev/null; then
                 # Embed as a C array so gpu-helper stays a single binary.
-                if command -v xxd &>/dev/null; then
-                    xxd -i -n gh_bpf_obj bpf/ghelper_gpublock.bpf.o > bpf_blob.h
-                else
-                    # Portable fallback for hosts without xxd (vim-less images).
+                if ! xxd -i -n gh_bpf_obj bpf/ghelper_gpublock.bpf.o > bpf_blob.h 2>/dev/null; then
+                    # Portable fallback when xxd is missing or lacks -n.
                     {
                         printf 'unsigned char gh_bpf_obj[] = {\n'
                         od -An -tx1 -v bpf/ghelper_gpublock.bpf.o \

@@ -892,6 +892,9 @@ public static partial class Installer
 
     private static async Task<(bool ok, int changed, bool cancelled)> ApplyFilesAsync(List<ManagedFile> todo)
     {
+        if (AppConfig.IsLocalDeployment)
+            return (false, 0, false);
+
         // A distro package cannot be installed from here; its row shows the command.
         _manualLeft = todo.Any(f => f.External);
         todo = todo.Where(f => !f.External).ToList();
@@ -1023,6 +1026,9 @@ public static partial class Installer
 
     private static async Task<(bool ok, int removed, bool cancelled)> RemoveFilesAsync(List<ManagedFile> todo)
     {
+        if (AppConfig.IsLocalDeployment)
+            return (false, 0, false);
+
         if (todo.Count == 0)
             return (true, 0, false);
 
@@ -1524,6 +1530,13 @@ public static partial class Installer
 
     private static async Task CheckAndPromptAtStartupAsync(Window? owner)
     {
+        if (AppConfig.IsLocalDeployment)
+        {
+            _startupGate.TrySetResult(true);
+            Logger.WriteLine("Installer: managed by the local Jammy deployment");
+            return;
+        }
+
         try
         {
             // ComputeStatus spawns `sudo -n -l` (up to 3 s) and hashes every

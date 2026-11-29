@@ -1702,10 +1702,12 @@ static void cb_out_process(void *userdata)
         return;
     }
     uint32_t stride = sizeof(float);
-    uint32_t n_avail = buf->datas[0].maxsize / stride;
-    uint32_t n_samples = n_avail;
+    uint32_t n_samples = buf->datas[0].maxsize / stride;
+    /* PipeWire 0.3.48 has no requested frame count. */
+#if PW_CHECK_VERSION(0, 3, 50)
     if (b->requested && b->requested < n_samples)
         n_samples = (uint32_t)b->requested;
+#endif
     float *out = buf->datas[0].data;
 
     uint32_t head = atomic_load_explicit(&g_post.head, memory_order_acquire);
@@ -1747,10 +1749,11 @@ static void cb_mon_process(void *userdata)
         return;
     }
     uint32_t stride = sizeof(float);
-    uint32_t n_avail = buf->datas[0].maxsize / stride;
-    uint32_t n_samples = n_avail;
+    uint32_t n_samples = buf->datas[0].maxsize / stride;
+#if PW_CHECK_VERSION(0, 3, 50)
     if (b->requested && b->requested < n_samples)
         n_samples = (uint32_t)b->requested;
+#endif
     float *out = buf->datas[0].data;
 
     uint32_t head = atomic_load_explicit(&g_mon.head, memory_order_acquire);

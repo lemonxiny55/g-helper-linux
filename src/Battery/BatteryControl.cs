@@ -26,8 +26,8 @@ public static class BatteryControl
     {
         if (ChargeFull)
         {
-            ChargeFull = false;
-            AutoBattery();
+            if (SetBatteryChargeLimit() > 0)
+                ChargeFull = false;
         }
         else
         {
@@ -38,9 +38,11 @@ public static class BatteryControl
     /// <summary>Temporarily override charge limit to 100%.</summary>
     public static void SetBatteryLimitFull()
     {
-        ChargeFull = true;
-        App.Wmi?.SetBatteryChargeLimit(100);
-        Logger.WriteLine("BatteryControl: charge limit temporarily set to 100% (charge_full)");
+        if (ApplyChargeLimit(100) == 100)
+        {
+            ChargeFull = true;
+            Logger.WriteLine("BatteryControl: charge limit temporarily set to 100% (charge_full)");
+        }
     }
 
     /// <summary>Clear the full-charge flag. Called when battery reaches 100%.</summary>
@@ -56,10 +58,14 @@ public static class BatteryControl
     /// </summary>
     public static void AutoBattery(bool init = false)
     {
-        if (ChargeFull && !init)
+        if (ChargeFull)
         {
-            SetBatteryLimitFull();
-            return;
+            if (!init)
+            {
+                SetBatteryLimitFull();
+                return;
+            }
+            ChargeFull = false;
         }
 
         int saved = AppConfig.Get(KeyChargeLimit);
@@ -74,7 +80,7 @@ public static class BatteryControl
     /// writes to hardware, and persists to config.
     /// </summary>
     /// <param name="limit">Desired limit (40-100). -1 to re-read from config.</param>
-    /// <returns>The actual limit applied (firmware may clamp).</returns>
+    /// <returns>The verified threshold, or -1 if the write could not be verified.</returns>
     public static int SetBatteryChargeLimit(int limit = -1)
     {
         if (limit < 0)
@@ -101,19 +107,36 @@ public static class BatteryControl
             limit = limit <= cap ? cap : 100;
         }
 
-        bool ok = App.Wmi?.SetBatteryChargeLimit(limit) ?? false;
+        int actual = ApplyChargeLimit(limit);
+        if (actual < 0)
+            return -1;
 
-        if (ok)
+        AppConfig.Set(KeyChargeLimit, actual);
+        Logger.WriteLine($"BatteryControl: verified charge limit {actual}%");
+        return actual;
+    }
+
+    private static int ApplyChargeLimit(int limit)
+    {
+        var wmi = App.Wmi;
+        if (wmi == null)
+            return -1;
+
+        if (wmi.GetBatteryChargeLimit() == limit)
+            return limit;
+
+        if (wmi.SetBatteryChargeLimit(limit))
         {
-            // Re-read actual (firmware may have clamped further)
-            int actual = App.Wmi?.GetBatteryChargeLimit() ?? limit;
-            if (actual > 0)
-                limit = actual;
+            int actual = wmi.GetBatteryChargeLimit();
+            if (actual == limit || (actual is >= 40 and <= 100 && !AppConfig.IsLocalDeployment))
+                return actual;
+            Logger.WriteLine($"BatteryControl: requested {limit}%, read back {actual}%");
         }
-
-        AppConfig.Set(KeyChargeLimit, limit);
-        Logger.WriteLine($"BatteryControl: charge limit set to {limit}%");
-        return limit;
+        else
+        {
+            Logger.WriteLine($"BatteryControl: could not write charge limit {limit}%");
+        }
+        return -1;
     }
 
     /// <summary>Returns the saved charge limit from config, defaulting to 100.</summary>

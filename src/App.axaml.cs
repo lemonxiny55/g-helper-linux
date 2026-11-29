@@ -226,27 +226,31 @@ public class App : Application
 
             // Apply saved performance mode on startup. Off the UI thread: the
             // sysfs/WMI writes can take hundreds of ms before the first frame.
-            Task.Run(() =>
+            if (!AppConfig.IsLocalDeployment)
             {
-                try
-                { Mode?.SetPerformanceMode(); }
-                catch (Exception ex) { Logger.WriteLine("Startup SetPerformanceMode failed", ex); }
-                UpdateTrayIcon();
-                Avalonia.Threading.Dispatcher.UIThread.Post(() => MainWindowInstance?.RefreshPerformanceMode());
-            });
+                Task.Run(() =>
+                {
+                    try
+                    { Mode?.SetPerformanceMode(); }
+                    catch (Exception ex) { Logger.WriteLine("Startup SetPerformanceMode failed", ex); }
+                    UpdateTrayIcon();
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => MainWindowInstance?.RefreshPerformanceMode());
+                });
 
-            // Re-apply saved battery charge limit on startup
+                Task.Run(() => AutoScreen(init: true));
+            }
             Battery.BatteryControl.AutoBattery(init: true);
-
-            // Re-apply auto refresh rate on startup (backends spawn xrandr)
-            Task.Run(() => AutoScreen(init: true));
 
             // Init fan sensor defaults for model-specific RPM formatting
             Fan.FanSensorControl.InitFanMax();
 
             // Warn if udev rules are not installed (sysfs writes will fail).
             // NixOS: the module provides udev rules via services.udev.packages.
-            if (!Platform.Linux.NixOS.SkipUdevWarning
+            if (AppConfig.IsLocalDeployment)
+            {
+                System?.ShowNotification("G-Helper", Labels.Get("local_deployment_readonly"), "dialog-information");
+            }
+            else if (!Platform.Linux.NixOS.SkipUdevWarning
                 && !File.Exists("/etc/udev/rules.d/90-ghelper.rules"))
             {
                 Logger.WriteLine("WARNING: udev rules not installed - sysfs writes will fail. Run install.sh for full functionality.");
@@ -353,8 +357,9 @@ public class App : Application
             // Run on background thread - SetGpuEco can block for 30-60 seconds
             Task.Run(() =>
             {
-
                 GpuModeCtrl?.CacheDgpuSlotIfPresent();
+                if (AppConfig.IsLocalDeployment)
+                    return;
 
                 // Check for boot recovery marker (impossible state was fixed during boot)
                 try
