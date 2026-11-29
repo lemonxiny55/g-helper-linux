@@ -1,4 +1,4 @@
-> Ubuntu 22.04 preview: [English](jammy/README.md) · [简体中文](jammy/README.zh-CN.md).
+> Unofficial Ubuntu 22.04 compatibility release / 非官方 Ubuntu 22.04 兼容发行版: [English](jammy/README.md) · [简体中文](jammy/README.zh-CN.md).
 
 <p align="center">
   <a href="https://g-helper-linux.elevatech.xyz">

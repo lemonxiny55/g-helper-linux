@@ -2,7 +2,8 @@
 
 [English](README.md) · [更新记录](docs/CHANGELOG.md) · [许可证和对应源码](docs/THIRD-PARTY.md)
 
-基于 utajum 及贡献者的 G-Helper Linux v1.0.101，保留 seerge 及原始
+这是面向 Ubuntu 22.04 amd64 的非官方兼容发行版。它基于 utajum 及贡献者的
+G-Helper Linux v1.0.101，保留 seerge 及原始
 G-Helper 贡献者的署名。本地启动器使用 Bubblewrap。新安装默认只读，
 不导入个人曲线、功耗参数或充电目标。
 

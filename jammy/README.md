@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) · [Upstream](https://github.com/utajum/g-helper-linux) · [Changelog](docs/CHANGELOG.md) · [Licenses and corresponding source](docs/THIRD-PARTY.md)
 
-Unofficial port of G-Helper Linux v1.0.101. Credits go to **utajum and G-Helper
+Unofficial Ubuntu 22.04 amd64 compatibility release of G-Helper Linux v1.0.101. Credits go to **utajum and G-Helper
 Linux contributors** and **seerge and the original G-Helper contributors**.
 The desktop launcher starts in a Bubblewrap sandbox. A new account starts
 without auto-apply or imported tuning. Installation gives no user hardware
