@@ -108,6 +108,9 @@ else
     exit 1
 fi
 
+# Render bundled Tabler assets without bringing in an SVG runtime dependency.
+python3 "$SCRIPT_DIR/jammy/build/render-icons.py" "$SRC_DIR/UI/Assets/Icons"
+
 # Build wlr-randr (Wayland display tool — vendored v0.5.0, MIT license)
 WLR_RANDR_DIR="$SCRIPT_DIR/vendor/wlr-randr"
 WLR_RANDR_BIN=""
@@ -154,7 +157,7 @@ if command -v cc &>/dev/null; then
         BPF_DEFINE=""
         rm -f bpf_blob.h
         if command -v clang &>/dev/null && clang -print-targets 2>/dev/null | grep -q bpf; then
-            if clang -O2 -g -Wall -target bpf -D__TARGET_ARCH_x86 \
+            if clang -O2 -g -ffile-prefix-map="$SCRIPT_DIR"=. -Wall -target bpf -D__TARGET_ARCH_x86 \
                      -c bpf/ghelper_gpublock.bpf.c -o bpf/ghelper_gpublock.bpf.o 2>/dev/null; then
                 # Embed as a C array so gpu-helper stays a single binary.
                 if ! xxd -i -n gh_bpf_obj bpf/ghelper_gpublock.bpf.o > bpf_blob.h 2>/dev/null; then
@@ -209,7 +212,9 @@ fi
 
 # Restore packages
 echo "[2/4] Restoring packages..."
-if ! dotnet restore "$SRC_DIR" --runtime linux-x64 -q; then
+restore_args=()
+if [[ -f "$SRC_DIR/packages.lock.json" ]]; then restore_args+=(--locked-mode); fi
+if ! dotnet restore "$SRC_DIR" --runtime linux-x64 "${restore_args[@]}" -q; then
     echo "ERROR: Package restore failed."
     exit 1
 fi

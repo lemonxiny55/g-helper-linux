@@ -12,7 +12,7 @@ namespace GHelper.Linux.UI.Controls;
 /// 
 /// Adding a new set = drop a folder of SVGs under <c>UI/Assets/Icons/</c>
 /// and rebuild. The <c>ValidateIcons</c> MSBuild task enforces that every
-/// set contains the same base icons as the <c>noto</c> reference set.
+/// set contains the same base icons as the <c>tabler</c> reference set.
 /// </summary>
 public static class IconSets
 {
@@ -20,7 +20,7 @@ public static class IconSets
     public static IReadOnlyList<string> AvailableSlugs => IconSetsGenerated.Slugs;
 
     /// <summary>Default slug when config is missing or references an unknown set.</summary>
-    public const string Default = "noto";
+    public const string Default = "tabler";
 
     /// <summary>True if <paramref name="slug"/> names a bundled set.</summary>
     public static bool Exists(string? slug) =>

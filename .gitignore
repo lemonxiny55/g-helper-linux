@@ -53,3 +53,10 @@ __pycache__/
 vendor/gpu-helper/gpu-helper
 vendor/gpu-helper/bpf_blob.h
 vendor/gpu-helper/bpf/*.o
+# Jammy release outputs
+/.build/
+/release-out/
+/src/UI/Assets/Icons/*/*.png
+/vendor/wlr-randr/wlr-randr
+/vendor/wlr-randr/*-protocol.c
+/vendor/wlr-randr/*-client-protocol.h

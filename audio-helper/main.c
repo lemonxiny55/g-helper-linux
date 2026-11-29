@@ -1,5 +1,5 @@
 /* G-Helper audio helper: PipeWire filter exposing a virtual "G-Helper Microphone"
- * source with a fixed DSP chain (rnnoise or GTCRN -> parametric EQ -> delay -> reverb).
+ * source with a fixed DSP chain (RNNoise -> parametric EQ -> delay -> reverb).
  *
  * IPC: line-based commands on stdin, fixed-size binary audio frames on stdout
  *      (see protocol.h). Frame rate ~60 Hz, mono, 48 kHz.
@@ -8,10 +8,10 @@
  * reader. The RT process callback runs in a separate RT thread. Parameters
  * are exchanged via C11 _Atomic primitives (lock-free, wait-free).
  *
- * Latency: ~10 ms (fixed, from rnnoise's 480-sample frame size at 48 kHz), plus ~35 ms with GTCRN.
+ * Latency: ~10 ms (fixed, from rnnoise's 480-sample frame size at 48 kHz).
  *
  * License: GPL-3.0 (same as parent project). rnnoise sources bundled under
- * vendor/rnnoise/ are BSD-3-Clause (compatible). GTCRN under gtcrn/ is MIT.
+ * RNNoise code is BSD-3-Clause (see rnnoise/COPYING).
  */
 
 #define _GNU_SOURCE
@@ -30,7 +30,6 @@
 #include <spa/param/audio/format-utils.h>
 #include <spa/param/latency-utils.h>
 
-#include "gtcrn/gtcrn.h"
 #include "protocol.h"
 #include "rnnoise/rnnoise.h"
 
@@ -59,7 +58,6 @@ struct eq_band
 static struct
 {
     _Atomic int rnnoise_on;
-    _Atomic int denoise_model; /* 0 = RNNoise, 1 = GTCRN */
     _Atomic int eq_on;
     _Atomic int delay_on;
     _Atomic int reverb_on;
@@ -1117,8 +1115,6 @@ struct rt_state
     float stutter_phase;
     float stutter_gain; /* one-pole smoothed gate gain (0..1) */
 
-    gtcrn *gt;
-    int gt_on; /* GTCRN ran for the last frame */
 
     /* rnnoise 480-sample input buffer */
     float rn_in[RNN_FRAME];
@@ -1434,27 +1430,6 @@ static void dsp_process_block(const float *in, uint32_t n_samples)
             float denoised[RNN_FRAME];
             float vad = rnnoise_process_frame(g_rt.rn, denoised, g_rt.rn_in);
 
-            /* GTCRN replaces the RNNoise output; ref is its input, delayed to match. */
-            float aligned[RNN_FRAME];
-            const float *ref = g_rt.rn_in;
-            int gt_on = rnn_on && atomic_load(&g_params.denoise_model) == 1;
-            if (gt_on)
-            {
-                if (!g_rt.gt_on)
-                    gtcrn_reset(g_rt.gt);
-                float gt_in[RNN_FRAME];
-                for (int k = 0; k < RNN_FRAME; k++)
-                    gt_in[k] = g_rt.rn_in[k] * (1.0f / 32768.0f);
-                gtcrn_process(g_rt.gt, gt_in, denoised, aligned, RNN_FRAME);
-                for (int k = 0; k < RNN_FRAME; k++)
-                {
-                    denoised[k] *= 32768.0f;
-                    aligned[k] *= 32768.0f;
-                }
-                ref = aligned;
-            }
-            g_rt.gt_on = gt_on;
-
             /* Asymmetric EMA on VAD: snap up so onsets are not chopped,
              * decay slowly so brief gaps between syllables do not trip
              * the gate closed. alpha_up ~= 0.6 corresponds to one-frame
@@ -1477,7 +1452,7 @@ static void dsp_process_block(const float *in, uint32_t n_samples)
                 float diff_sum = 0.0f;
                 for (int k = 0; k < RNN_FRAME; k++)
                 {
-                    float d = ref[k] - denoised[k];
+                    float d = g_rt.rn_in[k] - denoised[k];
                     diff_sum += d * d;
                 }
                 g_rt.rnn_diff_sum += diff_sum;
@@ -2022,10 +1997,6 @@ static void parse_cmd(char *line)
     {
         atomic_store(&g_params.rnnoise_on, atoi(line + 4) ? 1 : 0);
     }
-    else if (!strncmp(line, "NSE ", 4))
-    {
-        atomic_store(&g_params.denoise_model, strcmp(line + 4, "gtcrn") ? 0 : 1);
-    }
     else if (!strncmp(line, "EQ ", 3))
     {
         atomic_store(&g_params.eq_on, atoi(line + 3) ? 1 : 0);
@@ -2334,12 +2305,6 @@ static int dsp_init(void)
         fprintf(stderr, "rnnoise_create failed\n");
         return -1;
     }
-    g_rt.gt = gtcrn_create();
-    if (!g_rt.gt)
-    {
-        fprintf(stderr, "gtcrn_create failed\n");
-        return -1;
-    }
     /* Pre-design EQ defaults */
     for (int i = 0; i < GHA_EQ_BANDS; i++)
         g_rt.eq_seq[i] = -1;
@@ -2490,7 +2455,6 @@ int main(int argc, char *argv[])
     pw_stream_destroy(app->in_stream);
     pw_main_loop_destroy(app->loop);
     rnnoise_destroy(g_rt.rn);
-    gtcrn_destroy(g_rt.gt);
     pw_deinit();
     return 0;
 }

@@ -9,6 +9,7 @@
 
     <!-- Native AOT for single-binary deployment -->
     <PublishAot>true</PublishAot>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
     <StripSymbols>true</StripSymbols>
 
@@ -53,12 +54,15 @@
 
     <!-- Real-time monitoring charts -->
     <PackageReference Include="LiveChartsCore.SkiaSharpView.Avalonia" Version="2.2.0" />
-    <PackageReference Include="Svg.Controls.Skia.Avalonia" Version="12.0.0.17" />
+    <PackageReference Include="SkiaSharp" Version="4.148.0" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.148.0" />
+    <PackageReference Include="HarfBuzzSharp" Version="14.2.0" />
+    <PackageReference Include="HarfBuzzSharp.NativeAssets.Linux" Version="14.2.0" />
   </ItemGroup>
 
   <!-- Embed all assets -->
   <ItemGroup>
-    <AvaloniaResource Include="UI\Assets\**" />
+    <AvaloniaResource Include="UI\Assets\**" Exclude="UI\Assets\Icons\**\*.svg;UI\Assets\Icons\**\*.md" />
     <AvaloniaResource Include="UI\Styles\**" />
     <EmbeddedResource Include="..\CHANGELOG.md" LogicalName="GHelper.Linux.CHANGELOG.md" Condition="Exists('..\CHANGELOG.md')" />
 
@@ -92,9 +96,6 @@
            Built by build.sh from audio-helper/. Provides the virtual G-Helper Microphone source. -->
       <EmbeddedResource Include="../build/embedded/ghelper-audio" Condition="Exists('../build/embedded/ghelper-audio')" LogicalName="ghelper-audio" />
       <EmbeddedResource Include="../vendor/gpu-helper/gpu-helper" LogicalName="gpu-helper" />
-      <!-- ryzenadj: upstream RyzenAdj CLI (static musl build from GitHub
-           releases, vendored in git). Updated via scripts/update-ryzenadj.sh. -->
-      <EmbeddedResource Include="../vendor/ryzenadj/ryzenadj" Condition="Exists('../vendor/ryzenadj/ryzenadj')" LogicalName="ryzenadj" />
     </ItemGroup>
   </Target>
 
@@ -182,7 +183,7 @@
   </UsingTask>
 
   <Target Name="ValidateIconsTarget" BeforeTargets="CoreCompile">
-    <ValidateIcons IconsDir="$(MSBuildProjectDirectory)/UI/Assets/Icons" ReferenceSet="noto" SourceDir="$(MSBuildProjectDirectory)" />
+    <ValidateIcons IconsDir="$(MSBuildProjectDirectory)/UI/Assets/Icons" ReferenceSet="tabler" SourceDir="$(MSBuildProjectDirectory)" />
   </Target>
 
   <!--

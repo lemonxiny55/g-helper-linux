@@ -41,7 +41,7 @@ public sealed class AudioState
         // so a fresh install matches the helper's params_init() values, and
         // a returning user gets exactly what they had last time.
         _rnnoiseOn = AppConfig.Get("audio_rnnoise_on", 1) == 1;
-        _noiseModel = AppConfig.Get("audio_noise_model", 0) == 1 ? 1 : 0;
+        _noiseModel = 0;
         _vocoderOn = AppConfig.Get("audio_vocoder_on", 0) == 1;
         _eqOn = AppConfig.Get("audio_eq_on", 0) == 1;
         _delayOn = AppConfig.Get("audio_delay_on", 0) == 1;
@@ -140,16 +140,16 @@ public sealed class AudioState
     }
 
     /// <summary>Denoise model names, by <see cref="NoiseModel"/> index.</summary>
-    public static readonly string[] NoiseModelNames = { "RNNoise", "GTCRN" };
+    public static readonly string[] NoiseModelNames = { "RNNoise" };
 
     public event Action? NoiseModelChanged;
 
     private int _noiseModel;
-    /// <summary>Denoise model: 0 = RNNoise (default), 1 = GTCRN.</summary>
+    /// <summary>Denoise model for this build, RNNoise.</summary>
     public int NoiseModel
     {
         get => _noiseModel;
-        set { _noiseModel = value; AppConfig.Set("audio_noise_model", value); NoiseModelChanged?.Invoke(); }
+        set { _noiseModel = 0; AppConfig.Set("audio_noise_model", 0); NoiseModelChanged?.Invoke(); }
     }
 
     private bool _eqOn;

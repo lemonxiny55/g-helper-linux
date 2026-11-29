@@ -2585,12 +2585,10 @@ public partial class ExtraWindow : Window
     /// <summary>20 px icon of a rule: the app's own icon, else gamepad for games and package for programs.</summary>
     private static Control AppIcon(Mode.AppProfiles.Rule rule, string? path)
     {
-        if (path != null)
+        if (path != null && !path.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
         {
             try
             {
-                if (path.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
-                    return new Avalonia.Svg.Skia.Svg(default(Uri)!) { Path = path, Width = 20, Height = 20 };
                 using var stream = File.OpenRead(path);
                 return new Image { Source = Avalonia.Media.Imaging.Bitmap.DecodeToWidth(stream, 40), Width = 20, Height = 20 };
             }

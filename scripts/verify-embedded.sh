@@ -9,7 +9,6 @@ trap 'rm -rf "$TMP"' EXIT
 
 EXPECTED=(
   gpu-helper
-  ryzenadj
   gpu-block-helper.sh
   ghelper-gpu-boot.sh
   90-ghelper.rules
@@ -32,7 +31,7 @@ for res in "${EXPECTED[@]}"; do
   echo "  ok: $res ($size bytes)"
 done
 # Helper binaries must be valid ELF executables (not placeholders).
-for bin in gpu-helper ryzenadj; do
+for bin in gpu-helper; do
   if ! file "$TMP/$bin" | grep -q "ELF.*executable"; then
     echo "ERROR: ${bin} is not a valid ELF executable"
     exit 1

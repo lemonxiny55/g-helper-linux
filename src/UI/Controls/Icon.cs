@@ -1,12 +1,12 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Platform;
-using AvaloniaSvg = Avalonia.Svg.Skia.Svg;
+using Avalonia.Media.Imaging;
 
 namespace GHelper.Linux.UI.Controls;
 
 /// <summary>
-/// Renders one SVG from the active icon set (<see cref="App.IconSet"/>).
+/// Renders an icon from the active icon set (<see cref="App.IconSet"/>).
 /// 
 /// Usage in XAML:
 ///   <code>
@@ -17,12 +17,11 @@ namespace GHelper.Linux.UI.Controls;
 ///   </code>
 /// 
 /// Resolution rules:
-///   1. With <c>Bold=True</c>, try <c>Icons/{set}/{name}-bold.svg</c> first.
-///   2. If missing (or <c>Bold=False</c>), fall back to <c>Icons/{set}/{name}.svg</c>.
+///   1. With <c>Bold=True</c>, try <c>Icons/{set}/{name}-bold.png</c> first.
+///   2. If missing (or <c>Bold=False</c>), fall back to <c>Icons/{set}/{name}.png</c>.
 ///   3. If that is also missing, the control renders empty (logs a warning).
 /// 
-/// No color manipulation. Each SVG renders with whatever fill/stroke attributes
-/// its author embedded. Noto emoji stay polychrome; Tabler/Phosphor stay white.
+/// Bundled images are rasterized from their corresponding SVG sources at build time.
 /// </summary>
 public class Icon : ContentControl
 {
@@ -90,19 +89,20 @@ public class Icon : ContentControl
         var set = App.IconSet;
 
         // Preferred path (with -bold suffix if requested) then plain fallback.
-        // Sets without bold variants (e.g. noto) always resolve to the plain file.
+        // Fall back to the outline glyph when the set lacks a bold variant.
         var candidates = Bold
             ? new[] { $"{IconName}-bold", IconName }
             : new[] { IconName };
 
         foreach (var candidate in candidates)
         {
-            var uriString = $"avares://ghelper/UI/Assets/Icons/{set}/{candidate}.svg";
+            var uriString = $"avares://ghelper/UI/Assets/Icons/{set}/{candidate}.png";
             var uri = new Uri(uriString);
             if (!AssetLoader.Exists(uri))
                 continue;
 
-            Content = new AvaloniaSvg(default(Uri)!) { Path = uriString };
+            using var stream = AssetLoader.Open(uri);
+            Content = new Image { Source = new Bitmap(stream) };
             return;
         }
 
