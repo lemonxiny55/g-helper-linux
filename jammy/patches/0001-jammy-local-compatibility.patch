@@ -1,0 +1,1206 @@
+--- a/audio-helper/main.c
++++ b/audio-helper/main.c
+@@ -1702,10 +1702,12 @@
+         return;
+     }
+     uint32_t stride = sizeof(float);
+-    uint32_t n_avail = buf->datas[0].maxsize / stride;
+-    uint32_t n_samples = n_avail;
++    uint32_t n_samples = buf->datas[0].maxsize / stride;
++    /* PipeWire 0.3.48 has no requested frame count. */
++#if PW_CHECK_VERSION(0, 3, 50)
+     if (b->requested && b->requested < n_samples)
+         n_samples = (uint32_t)b->requested;
++#endif
+     float *out = buf->datas[0].data;
+ 
+     uint32_t head = atomic_load_explicit(&g_post.head, memory_order_acquire);
+@@ -1747,10 +1749,11 @@
+         return;
+     }
+     uint32_t stride = sizeof(float);
+-    uint32_t n_avail = buf->datas[0].maxsize / stride;
+-    uint32_t n_samples = n_avail;
++    uint32_t n_samples = buf->datas[0].maxsize / stride;
++#if PW_CHECK_VERSION(0, 3, 50)
+     if (b->requested && b->requested < n_samples)
+         n_samples = (uint32_t)b->requested;
++#endif
+     float *out = buf->datas[0].data;
+ 
+     uint32_t head = atomic_load_explicit(&g_mon.head, memory_order_acquire);
+--- a/build.sh
++++ b/build.sh
+@@ -157,10 +157,8 @@
+             if clang -O2 -g -Wall -target bpf -D__TARGET_ARCH_x86 \
+                      -c bpf/ghelper_gpublock.bpf.c -o bpf/ghelper_gpublock.bpf.o 2>/dev/null; then
+                 # Embed as a C array so gpu-helper stays a single binary.
+-                if command -v xxd &>/dev/null; then
+-                    xxd -i -n gh_bpf_obj bpf/ghelper_gpublock.bpf.o > bpf_blob.h
+-                else
+-                    # Portable fallback for hosts without xxd (vim-less images).
++                if ! xxd -i -n gh_bpf_obj bpf/ghelper_gpublock.bpf.o > bpf_blob.h 2>/dev/null; then
++                    # Portable fallback when xxd is missing or lacks -n.
+                     {
+                         printf 'unsigned char gh_bpf_obj[] = {\n'
+                         od -An -tx1 -v bpf/ghelper_gpublock.bpf.o \
+--- a/install/90-ghelper.rules
++++ b/install/90-ghelper.rules
+@@ -1,6 +1,6 @@
+ # G-Helper Linux udev rules for non-root access to hardware controls
+ # Install: sudo cp 90-ghelper.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules
+-# Version: VERSION_PLACEHOLDER
++# Version: 1.0.101
+ #
+ # The file is organised in #@section blocks. The in-app installer writes a
+ # filtered copy that only contains the blocks relevant to this machine
+--- a/src/App.axaml.cs
++++ b/src/App.axaml.cs
+@@ -226,27 +226,31 @@
+ 
+             // Apply saved performance mode on startup. Off the UI thread: the
+             // sysfs/WMI writes can take hundreds of ms before the first frame.
+-            Task.Run(() =>
++            if (!AppConfig.IsLocalDeployment)
+             {
+-                try
+-                { Mode?.SetPerformanceMode(); }
+-                catch (Exception ex) { Logger.WriteLine("Startup SetPerformanceMode failed", ex); }
+-                UpdateTrayIcon();
+-                Avalonia.Threading.Dispatcher.UIThread.Post(() => MainWindowInstance?.RefreshPerformanceMode());
+-            });
++                Task.Run(() =>
++                {
++                    try
++                    { Mode?.SetPerformanceMode(); }
++                    catch (Exception ex) { Logger.WriteLine("Startup SetPerformanceMode failed", ex); }
++                    UpdateTrayIcon();
++                    Avalonia.Threading.Dispatcher.UIThread.Post(() => MainWindowInstance?.RefreshPerformanceMode());
++                });
+ 
+-            // Re-apply saved battery charge limit on startup
++                Task.Run(() => AutoScreen(init: true));
++            }
+             Battery.BatteryControl.AutoBattery(init: true);
+ 
+-            // Re-apply auto refresh rate on startup (backends spawn xrandr)
+-            Task.Run(() => AutoScreen(init: true));
+-
+             // Init fan sensor defaults for model-specific RPM formatting
+             Fan.FanSensorControl.InitFanMax();
+ 
+             // Warn if udev rules are not installed (sysfs writes will fail).
+             // NixOS: the module provides udev rules via services.udev.packages.
+-            if (!Platform.Linux.NixOS.SkipUdevWarning
++            if (AppConfig.IsLocalDeployment)
++            {
++                System?.ShowNotification("G-Helper", Labels.Get("local_deployment_readonly"), "dialog-information");
++            }
++            else if (!Platform.Linux.NixOS.SkipUdevWarning
+                 && !File.Exists("/etc/udev/rules.d/90-ghelper.rules"))
+             {
+                 Logger.WriteLine("WARNING: udev rules not installed - sysfs writes will fail. Run install.sh for full functionality.");
+@@ -353,8 +357,9 @@
+             // Run on background thread - SetGpuEco can block for 30-60 seconds
+             Task.Run(() =>
+             {
+-
+                 GpuModeCtrl?.CacheDgpuSlotIfPresent();
++                if (AppConfig.IsLocalDeployment)
++                    return;
+ 
+                 // Check for boot recovery marker (impossible state was fixed during boot)
+                 try
+--- a/src/Battery/BatteryControl.cs
++++ b/src/Battery/BatteryControl.cs
+@@ -26,8 +26,8 @@
+     {
+         if (ChargeFull)
+         {
+-            ChargeFull = false;
+-            AutoBattery();
++            if (SetBatteryChargeLimit() > 0)
++                ChargeFull = false;
+         }
+         else
+         {
+@@ -38,9 +38,11 @@
+     /// <summary>Temporarily override charge limit to 100%.</summary>
+     public static void SetBatteryLimitFull()
+     {
+-        ChargeFull = true;
+-        App.Wmi?.SetBatteryChargeLimit(100);
+-        Logger.WriteLine("BatteryControl: charge limit temporarily set to 100% (charge_full)");
++        if (ApplyChargeLimit(100) == 100)
++        {
++            ChargeFull = true;
++            Logger.WriteLine("BatteryControl: charge limit temporarily set to 100% (charge_full)");
++        }
+     }
+ 
+     /// <summary>Clear the full-charge flag. Called when battery reaches 100%.</summary>
+@@ -56,10 +58,14 @@
+     /// </summary>
+     public static void AutoBattery(bool init = false)
+     {
+-        if (ChargeFull && !init)
++        if (ChargeFull)
+         {
+-            SetBatteryLimitFull();
+-            return;
++            if (!init)
++            {
++                SetBatteryLimitFull();
++                return;
++            }
++            ChargeFull = false;
+         }
+ 
+         int saved = AppConfig.Get(KeyChargeLimit);
+@@ -74,7 +80,7 @@
+     /// writes to hardware, and persists to config.
+     /// </summary>
+     /// <param name="limit">Desired limit (40-100). -1 to re-read from config.</param>
+-    /// <returns>The actual limit applied (firmware may clamp).</returns>
++    /// <returns>The verified threshold, or -1 if the write could not be verified.</returns>
+     public static int SetBatteryChargeLimit(int limit = -1)
+     {
+         if (limit < 0)
+@@ -101,19 +107,36 @@
+             limit = limit <= cap ? cap : 100;
+         }
+ 
+-        bool ok = App.Wmi?.SetBatteryChargeLimit(limit) ?? false;
++        int actual = ApplyChargeLimit(limit);
++        if (actual < 0)
++            return -1;
++
++        AppConfig.Set(KeyChargeLimit, actual);
++        Logger.WriteLine($"BatteryControl: verified charge limit {actual}%");
++        return actual;
++    }
+ 
+-        if (ok)
++    private static int ApplyChargeLimit(int limit)
++    {
++        var wmi = App.Wmi;
++        if (wmi == null)
++            return -1;
++
++        if (wmi.GetBatteryChargeLimit() == limit)
++            return limit;
++
++        if (wmi.SetBatteryChargeLimit(limit))
++        {
++            int actual = wmi.GetBatteryChargeLimit();
++            if (actual == limit || (actual is >= 40 and <= 100 && !AppConfig.IsLocalDeployment))
++                return actual;
++            Logger.WriteLine($"BatteryControl: requested {limit}%, read back {actual}%");
++        }
++        else
+         {
+-            // Re-read actual (firmware may have clamped further)
+-            int actual = App.Wmi?.GetBatteryChargeLimit() ?? limit;
+-            if (actual > 0)
+-                limit = actual;
++            Logger.WriteLine($"BatteryControl: could not write charge limit {limit}%");
+         }
+-
+-        AppConfig.Set(KeyChargeLimit, limit);
+-        Logger.WriteLine($"BatteryControl: charge limit set to {limit}%");
+-        return limit;
++        return -1;
+     }
+ 
+     /// <summary>Returns the saved charge limit from config, defaulting to 100.</summary>
+--- a/src/Cli/ResourceExtractorCli.cs
++++ b/src/Cli/ResourceExtractorCli.cs
+@@ -13,6 +13,13 @@
+     /// </summary>
+     public static int? TryDispatch(string[] args)
+     {
++        if (GHelper.Linux.Helpers.AppConfig.IsLocalDeployment && args.Length > 0 &&
++            args[0] is "--install-gpu-helper" or "--apply-system-files" or "--remove-system-files")
++        {
++            Console.Error.WriteLine("System files are managed by the local Jammy deployment.");
++            return 1;
++        }
++
+         if (args.Length >= 1 && args[0] == "--extract-helper")
+             return ExtractHelper(args);
+         if (args.Length >= 1 && args[0] == "--install-gpu-helper")
+--- a/src/GHelper.Linux.csproj
++++ b/src/GHelper.Linux.csproj
+@@ -35,7 +35,7 @@
+     <AssemblyName>ghelper</AssemblyName>
+     <RootNamespace>GHelper.Linux</RootNamespace>
+     <!-- ApplicationIcon is Windows-only; on Linux we use .desktop file icon -->
+-    <Version>1.0.0</Version>
++    <Version>1.0.101</Version>
+     <Description>G-Helper for Linux - ASUS laptop control utility</Description>
+   </PropertyGroup>
+ 
+--- a/src/Gpu/NVidia/NvidiaProcessScanner.cs
++++ b/src/Gpu/NVidia/NvidiaProcessScanner.cs
+@@ -329,6 +329,9 @@
+ 
+     public static bool EnsureHelper()
+     {
++        if (Helpers.AppConfig.IsLocalDeployment)
++            return false;
++
+         // Cheap re-check on every call: a later install (via the startup
+         // system-files prompt or its Install/Repair button) is picked up at once.
+         if (File.Exists(HelperPath))
+@@ -405,6 +408,9 @@
+ 
+     public static bool RunPkexecInstall()
+     {
++        if (Helpers.AppConfig.IsLocalDeployment)
++            return false;
++
+         // Under an AppImage, ProcessPath is inside the per-user FUSE mount which
+         // root cannot read; resolve a root-runnable copy (deleted on dispose,
+         // after pkexec returns).
+--- a/src/Helpers/AppConfig.cs
++++ b/src/Helpers/AppConfig.cs
+@@ -33,6 +33,9 @@
+ /// </summary>
+ public static class AppConfig
+ {
++    // This Jammy build is maintained by the local install and uninstall scripts.
++    internal static bool IsLocalDeployment => true;
++
+     // ConfigDir/ConfigFile/BackupFile are intentionally NOT readonly so the
+     // C# test harness can redirect them at runtime via ResetForTest(...).
+     // In production they are written once at static-ctor time and never
+--- a/src/I18n/Languages/ChineseSimplified.cs
++++ b/src/I18n/Languages/ChineseSimplified.cs
+@@ -474,6 +474,13 @@
+         ["cpu_boost"] = "CPU 加速",
+         ["auto_apply_power_limits"] = "切换模式时自动应用功率限制",
+         ["firmware_control"] = "固件控制",
++        ["fan_curve_discard"] = "撤销未应用编辑",
++        ["fan_curve_firmware_button"] = "恢复固件控制",
++        ["fan_curve_draft"] = "曲线已编辑。点击“应用”使其生效。",
++        ["fan_curve_applied"] = "自定义风扇曲线已应用。",
++        ["fan_curve_apply_failed"] = "曲线应用失败。请检查风扇权限和控制状态。",
++        ["fan_curve_firmware_restored"] = "已恢复固件风扇控制。",
++        ["fan_curve_restore_failed"] = "无法确认已恢复固件风扇控制。",
+         ["changelog_title"] = "更新内容",
+         ["changelog_open_browser"] = "在 GitHub 上打开",
+         ["changelog_loading"] = "加载中...",
+@@ -547,6 +554,10 @@
+         ["report_your_reports"] = "你的报告",
+         ["ghelper_linux"] = "G-Helper Linux",
+         ["checking_updates"] = "正在检查更新...",
++        ["local_deployment_update"] = "由本地 Jammy 源码构建维护更新。",
++        ["local_deployment_readonly"] = "本地安装仅授予已配置功能的硬件写权限。",
++        ["battery_limit_unavailable"] = "无法读取充电上限",
++        ["battery_limit_write_failed"] = "未能确认充电上限设置成功。上方显示的是当前实际阈值。",
+         ["bios"] = "BIOS",
+         ["drivers_software"] = "驱动与软件",
+         ["up_to_date"] = "已是最新",
+--- a/src/I18n/Languages/English.cs
++++ b/src/I18n/Languages/English.cs
+@@ -619,6 +619,13 @@
+         ["cpu_boost"] = "CPU Boost",
+         ["auto_apply_power_limits"] = "Auto-apply power limits on mode change",
+         ["firmware_control"] = "Firmware control",
++        ["fan_curve_discard"] = "Discard edits",
++        ["fan_curve_firmware_button"] = "Use firmware",
++        ["fan_curve_draft"] = "Curve edited. Select Apply to activate it.",
++        ["fan_curve_applied"] = "Custom fan curves applied.",
++        ["fan_curve_apply_failed"] = "Could not apply the curves. Check fan access and control status.",
++        ["fan_curve_firmware_restored"] = "Firmware fan control restored.",
++        ["fan_curve_restore_failed"] = "Could not verify firmware fan control.",
+         ["changelog_title"] = "What's new",
+         ["changelog_open_browser"] = "Open on GitHub",
+         ["changelog_loading"] = "Loading...",
+@@ -692,6 +699,10 @@
+         ["report_your_reports"] = "Your reports",
+         ["ghelper_linux"] = "G-Helper Linux",
+         ["checking_updates"] = "Checking for updates...",
++        ["local_deployment_update"] = "Updates are installed from the local Jammy source build.",
++        ["local_deployment_readonly"] = "Hardware write access is limited to the options configured for this installation.",
++        ["battery_limit_unavailable"] = "Charge limit unavailable",
++        ["battery_limit_write_failed"] = "Could not verify the requested battery limit. The current threshold is shown above.",
+         ["bios"] = "BIOS",
+         ["drivers_software"] = "Drivers & Software",
+         ["up_to_date"] = "Up to date",
+--- a/src/Install/Installer.cs
++++ b/src/Install/Installer.cs
+@@ -892,6 +892,9 @@
+ 
+     private static async Task<(bool ok, int changed, bool cancelled)> ApplyFilesAsync(List<ManagedFile> todo)
+     {
++        if (AppConfig.IsLocalDeployment)
++            return (false, 0, false);
++
+         // A distro package cannot be installed from here; its row shows the command.
+         _manualLeft = todo.Any(f => f.External);
+         todo = todo.Where(f => !f.External).ToList();
+@@ -1023,6 +1026,9 @@
+ 
+     private static async Task<(bool ok, int removed, bool cancelled)> RemoveFilesAsync(List<ManagedFile> todo)
+     {
++        if (AppConfig.IsLocalDeployment)
++            return (false, 0, false);
++
+         if (todo.Count == 0)
+             return (true, 0, false);
+ 
+@@ -1524,6 +1530,13 @@
+ 
+     private static async Task CheckAndPromptAtStartupAsync(Window? owner)
+     {
++        if (AppConfig.IsLocalDeployment)
++        {
++            _startupGate.TrySetResult(true);
++            Logger.WriteLine("Installer: managed by the local Jammy deployment");
++            return;
++        }
++
+         try
+         {
+             // ComputeStatus spawns `sudo -n -l` (up to 3 s) and hashes every
+--- a/src/Mode/ModeControl.cs
++++ b/src/Mode/ModeControl.cs
+@@ -424,15 +424,11 @@
+         if (wmi == null)
+             return;
+ 
+-        int fanCount = wmi.FanCount;
+-        for (int fan = 0; fan < fanCount; fan++)
++        if (wmi is Platform.Linux.LinuxAsusWmi asus)
+         {
+-            byte[] curve = Helpers.AppConfig.GetFanConfig(fan);
+-            if (curve.Length == 16)
+-            {
+-                wmi.SetFanCurve(fan, curve);
+-                Helpers.Logger.WriteLine($"AutoFans: Applied fan {fan} curve for mode {mode}");
+-            }
++            var curves = Enumerable.Range(0, asus.FanCount).Select(Helpers.AppConfig.GetFanConfig).ToArray();
++            if (asus.TryApplyFanCurves(curves))
++                Helpers.Logger.WriteLine($"AutoFans: applied fan curves for mode {mode}");
+         }
+ 
+         // XG Mobile dock GPU fan (fan index 3) lives on the dock's HID bus,
+--- a/src/Platform/IPowerManager.cs
++++ b/src/Platform/IPowerManager.cs
+@@ -10,8 +10,8 @@
+     /// <summary>Enable/disable CPU turbo boost.</summary>
+     void SetCpuBoost(bool enabled);
+ 
+-    /// <summary>Get CPU turbo boost state.</summary>
+-    bool GetCpuBoost();
++    /// <summary>Get the CPU boost state, or null when the kernel does not expose it.</summary>
++    bool? GetCpuBoost();
+ 
+     /// <summary>Set platform performance profile. "balanced", "performance", "low-power"</summary>
+     void SetPlatformProfile(string profile);
+--- a/src/Platform/Linux/Asus/LinuxAsusWmi.cs
++++ b/src/Platform/Linux/Asus/LinuxAsusWmi.cs
+@@ -36,6 +36,7 @@
+     private volatile bool _eventListening;
+     private readonly List<FileStream> _eventStreams = new();  // Track open evdev streams for Dispose()
+ 
++    private readonly object _fanCurveLock = new();
+     private readonly Dictionary<string, int> _lastWrittenInt = new();
+     private int _lastThrottlePolicy = int.MinValue;
+ 
+@@ -376,36 +377,90 @@
+ 
+     public void SetFanCurve(int fanIndex, byte[] curve)
+     {
+-        if (_asusFanCurveHwmonDir == null || curve.Length != 16)
+-            return;
++        lock (_fanCurveLock)
++        {
++            if (IsValidFanCurve(curve) && TryStageFanCurve(fanIndex, curve))
++                SetFanCurveMode(fanIndex, 1);
++        }
++    }
+ 
+-        int pwmIndex = fanIndex + 1;
++    public bool TryApplyFanCurves(IReadOnlyList<byte[]?> curves)
++    {
++        if (_asusFanCurveHwmonDir == null || curves.Count != FanCount || !curves.All(IsValidFanCurve))
++            return false;
++
++        lock (_fanCurveLock)
++        {
++            // Stage both curves before either is activated. A point write clears
++            // the kernel's enabled flag, and is not sent to the firmware yet.
++            bool applied = Enumerable.Range(0, curves.Count)
++                .All(index => TryStageFanCurve(index, curves[index]!))
++                && Enumerable.Range(0, curves.Count).All(index => SetFanCurveMode(index, 1))
++                && Enumerable.Range(0, curves.Count).All(IsFanCurveEnabled);
++            if (!applied)
++            {
++                bool restored = TryRestoreFirmwareFans();
++                Helpers.Logger.WriteLine($"Fan curve batch failed; firmware restore verified: {restored}");
++            }
++            return applied;
++        }
++    }
++
++    public bool TryRestoreFirmwareFans()
++    {
++        if (_asusFanCurveHwmonDir == null)
++            return false;
++
++        lock (_fanCurveLock)
++        {
++            bool restored = true;
++            for (int index = 0; index < FanCount; index++)
++                restored &= SetFanCurveMode(index, 2);
++
++            for (int index = 0; index < FanCount; index++)
++                restored &= SysfsHelper.ReadInt(FanCurvePath(index, "enable")) == 2;
++            return restored;
++        }
++    }
++
++    private static bool IsValidFanCurve(byte[]? curve)
++    {
++        if (curve is not { Length: 16 } || curve[0] == 0)
++            return false;
+ 
+-        // Write all curve data points FIRST.
+-        // Each sysfs write to auto_point files updates the in-kernel fan_curve_data struct
+-        // and sets data->enabled = false (preventing premature writes to EC).
+-        // Kernel 7.4+ rejects falling curves: never write a point below the previous one.
+-        int temp = 0, fan = 0;
+         for (int i = 0; i < 8; i++)
+         {
+-            temp = Math.Max(temp, curve[i]);
+-            fan = Math.Max(fan, curve[8 + i]);
+-            // Temperature: asus_custom_fan_curve sysfs uses raw degrees (NOT millidegrees)
+-            SysfsHelper.WriteInt(
+-                Path.Combine(_asusFanCurveHwmonDir, $"pwm{pwmIndex}_auto_point{i + 1}_temp"),
+-                temp);
+-
+-            // Percentage 0-100 → PWM 0-255
+-            SysfsHelper.WriteInt(
+-                Path.Combine(_asusFanCurveHwmonDir, $"pwm{pwmIndex}_auto_point{i + 1}_pwm"),
+-                fan * 255 / 100);
+-        }
+-
+-        // Enable custom curve: pwm_enable=1 sets data->enabled=true and calls
+-        // fan_curve_write() which pushes the curve to the EC via WMI DEVS method.
+-        SysfsHelper.WriteInt(Path.Combine(_asusFanCurveHwmonDir, $"pwm{pwmIndex}_enable"), 1);
++            if (curve[i] > 100 || curve[8 + i] > 100)
++                return false;
++            if (i > 0 && (curve[i] < curve[i - 1] || curve[8 + i] < curve[7 + i]))
++                return false;
++        }
++        return true;
+     }
+ 
++    private bool TryStageFanCurve(int fanIndex, byte[] curve)
++    {
++        if (_asusFanCurveHwmonDir == null)
++            return false;
++
++        for (int i = 0; i < 8; i++)
++        {
++            // The 6.8 driver floors PWM * 100 / 255 when sending it to the EC.
++            // Round up here to preserve the user-selected whole percentage.
++            int pwm = (curve[8 + i] * 255 + 99) / 100;
++            if (!SysfsHelper.WriteInt(FanCurvePath(fanIndex, $"auto_point{i + 1}_temp"), curve[i])
++                || !SysfsHelper.WriteInt(FanCurvePath(fanIndex, $"auto_point{i + 1}_pwm"), pwm))
++                return false;
++        }
++        return true;
++    }
++
++    private string FanCurvePath(int fanIndex, string suffix)
++        => Path.Combine(_asusFanCurveHwmonDir!, $"pwm{fanIndex + 1}_{suffix}");
++
++    private bool SetFanCurveMode(int fanIndex, int mode)
++        => SysfsHelper.WriteInt(FanCurvePath(fanIndex, "enable"), mode);
++
+     public void DisableFanCurve(int fanIndex)
+     {
+         if (_asusFanCurveHwmonDir == null)
+@@ -444,7 +499,9 @@
+ 
+     public void EnsureManualFanMode()
+     {
+-        if (_asusFanCurveHwmonDir == null)
++        // The local launcher grants fan access independently of power limits.
++        // A power-limit request must not activate unselected fan curves.
++        if (Helpers.AppConfig.IsLocalDeployment || _asusFanCurveHwmonDir == null)
+             return;
+ 
+         // Write pwm_enable=1 for each fan to set FANM=4 in the EC.
+--- a/src/Platform/Linux/LinuxPowerManager.cs
++++ b/src/Platform/Linux/LinuxPowerManager.cs
+@@ -6,6 +6,7 @@
+ /// </summary>
+ public class LinuxPowerManager : IPowerManager
+ {
++    private const string CpuFreqBoostPath = "/sys/devices/system/cpu/cpufreq/boost";
+     private readonly string? _batteryDir;
+     private readonly string? _acDir;
+     private Thread? _powerMonitorThread;
+@@ -115,32 +116,16 @@
+             return;
+         }
+ 
+-        // Generic cpufreq boost
+-        var boostPath = "/sys/devices/system/cpu/cpufreq/boost";
+-        if (SysfsHelper.Exists(boostPath))
+-        {
+-            SysfsHelper.WriteInt(boostPath, enabled ? 1 : 0);
+-            return;
+-        }
+-
+-        // AMD pstate
+-        var amdPath = "/sys/devices/system/cpu/amd_pstate/status";
+-        if (SysfsHelper.Exists(amdPath))
+-        {
+-            // AMD pstate boost is per-CPU via cpufreq/boost
+-            SysfsHelper.WriteInt("/sys/devices/system/cpu/cpufreq/boost", enabled ? 1 : 0);
+-        }
++        if (SysfsHelper.Exists(CpuFreqBoostPath))
++            SysfsHelper.WriteInt(CpuFreqBoostPath, enabled ? 1 : 0);
+     }
+ 
+-    public bool GetCpuBoost()
++    public bool? GetCpuBoost()
+     {
+-        // Intel pstate
+         var intelPath = Path.Combine(SysfsHelper.IntelPstate, "no_turbo");
+-        if (SysfsHelper.Exists(intelPath))
+-            return SysfsHelper.ReadInt(intelPath, 0) == 0; // 0 = boost enabled
+-
+-        // Generic
+-        return SysfsHelper.ReadInt("/sys/devices/system/cpu/cpufreq/boost", 1) == 1;
++        bool intel = SysfsHelper.Exists(intelPath);
++        int value = SysfsHelper.ReadInt(intel ? intelPath : CpuFreqBoostPath, -1);
++        return value is 0 or 1 ? value == (intel ? 0 : 1) : null;
+     }
+ 
+     public void SetPlatformProfile(string profile)
+--- a/src/Platform/Linux/LinuxSystemIntegration.cs
++++ b/src/Platform/Linux/LinuxSystemIntegration.cs
+@@ -257,25 +257,17 @@
+         {
+             Helpers.Logger.WriteLine($"ShowNotification: {title} - {body}");
+ 
+-            // Build notify-send args:
+-            // -a "G-Helper"  → app name shown in notification center
+-            // -e             → transient (auto-dismiss, won't pile up in history)
+-            // -i ICON        → context-appropriate Breeze/freedesktop icon
+-            // -h string:x-canonical-private-synchronous:TAG
+-            // → same-tagged notifications replace each other (no stacking)
+             var tag = title.Replace(" ", "").ToLowerInvariant();
+-            var args = $"-a \"G-Helper\" -e -h string:x-canonical-private-synchronous:{tag}";
++            // Ubuntu 22.04 notify-send accepts the synchronous hint but has no -e option.
++            var args = new List<string> { "-a", "G-Helper", "-h", $"string:x-canonical-private-synchronous:{tag}" };
+ 
+             if (iconName != null)
+-                args += $" -i {iconName}";
++                args.AddRange(["-i", iconName]);
+ 
+-            args += $" \"{title}\" \"{body}\"";
++            args.AddRange(["--", title, body]);
+ 
+-            var result = SysfsHelper.RunCommand("notify-send", args);
+-            if (result == null)
+-            {
++            if (SysfsHelper.RunCommandWithTimeout("notify-send", args.ToArray(), 5000) == null)
+                 Helpers.Logger.WriteLine("notify-send failed (returned null)");
+-            }
+         }
+         catch (Exception ex)
+         {
+--- a/src/UI/Controls/FanCurveChart.cs
++++ b/src/UI/Controls/FanCurveChart.cs
+@@ -32,8 +32,8 @@
+     public static readonly StyledProperty<string> FanLabelProperty =
+         AvaloniaProperty.Register<FanCurveChart, string>(nameof(FanLabel), "CPU");
+ 
+-    public static readonly StyledProperty<bool> DisabledProperty =
+-        AvaloniaProperty.Register<FanCurveChart, bool>(nameof(Disabled), false);
++    public static readonly StyledProperty<bool> FirmwareControlledProperty =
++        AvaloniaProperty.Register<FanCurveChart, bool>(nameof(FirmwareControlled), false);
+ 
+     /// <summary>
+     /// 16-byte fan curve: bytes 0-7 = temperatures (°C), bytes 8-15 = fan speeds (%)
+@@ -57,12 +57,12 @@
+     }
+ 
+     /// <summary>
+-    /// When true, draws a dark overlay with "Firmware control" text and suppresses drag interaction.
++    /// Whether the firmware is controlling this fan. The draft is editable in either state.
+     /// </summary>
+-    public bool Disabled
++    public bool FirmwareControlled
+     {
+-        get => GetValue(DisabledProperty);
+-        set => SetValue(DisabledProperty, value);
++        get => GetValue(FirmwareControlledProperty);
++        set => SetValue(FirmwareControlledProperty, value);
+     }
+ 
+     // Constants
+@@ -97,7 +97,7 @@
+     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+     {
+         base.OnPropertyChanged(change);
+-        if (change.Property == CurveDataProperty || change.Property == DisabledProperty)
++        if (change.Property == CurveDataProperty || change.Property == FirmwareControlledProperty)
+             InvalidateVisual();
+     }
+ 
+@@ -125,28 +125,14 @@
+         }
+ 
+         // Fan label
+-        var labelText = new FormattedText(FanLabel,
++        string label = FirmwareControlled ? $"{FanLabel} · {Labels.Get("firmware_control")}" : FanLabel;
++        var labelText = new FormattedText(label,
+             System.Globalization.CultureInfo.InvariantCulture,
+             FlowDirection.LeftToRight,
+             new Typeface("Segoe UI, Ubuntu, sans-serif", FontStyle.Normal, FontWeight.SemiBold),
+             13, LabelBrush);
+         context.DrawText(labelText, new Point(chartArea.Left + 5, 12));
+ 
+-        // Disabled overlay - drawn when firmware is controlling fans (pwm_enable != 1)
+-        if (Disabled)
+-        {
+-            var overlayBrush = new SolidColorBrush(Color.Parse("#CC1C1C1C")); // 80% opaque dark
+-            context.FillRectangle(overlayBrush, bounds);
+-
+-            var overlayText = new FormattedText(Labels.Get("firmware_control"),
+-                System.Globalization.CultureInfo.InvariantCulture,
+-                FlowDirection.LeftToRight,
+-                new Typeface("Segoe UI, Ubuntu, sans-serif", FontStyle.Normal, FontWeight.SemiBold),
+-                16, new SolidColorBrush(Color.Parse("#888888")));
+-            context.DrawText(overlayText,
+-                new Point((bounds.Width - overlayText.Width) / 2,
+-                          (bounds.Height - overlayText.Height) / 2));
+-        }
+     }
+ 
+     private void DrawGrid(DrawingContext context, Rect area)
+@@ -243,7 +229,7 @@
+     protected override void OnPointerPressed(PointerPressedEventArgs e)
+     {
+         base.OnPointerPressed(e);
+-        if (CurveData is not { Length: 16 } || Disabled)
++        if (CurveData is not { Length: 16 } || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+             return;
+ 
+         var pos = e.GetPosition(this);
+--- a/src/UI/Views/FansWindow.axaml
++++ b/src/UI/Views/FansWindow.axaml
+@@ -569,6 +569,7 @@
+                                   VerticalAlignment="Center"
+                                   IsCheckedChanged="CheckApplyFans_Changed" />
+                     </StackPanel>
++                    <TextBlock x:Name="labelFanCurveStatus" Classes="label-dim" TextWrapping="Wrap" />
+                     <!-- experimental EC manual fan follower: live duties or a status key -->
+                     <TextBlock x:Name="labelManualFanStatus" Classes="label-dim"
+                                Text="" FontSize="11" Margin="0,4,0,0" IsVisible="False" />
+--- a/src/UI/Views/FansWindow.axaml.cs
++++ b/src/UI/Views/FansWindow.axaml.cs
+@@ -32,10 +32,10 @@
+         ApplyLabels();
+ 
+         // Wire up curve change events
+-        chartCPU.CurveChanged += (_, curve) => OnCurveChanged(0, curve);
+-        chartGPU.CurveChanged += (_, curve) => OnCurveChanged(1, curve);
+-        chartMid.CurveChanged += (_, curve) => OnCurveChanged(2, curve);
+-        chartXGM.CurveChanged += (_, curve) => OnCurveChanged(3, curve);
++        chartCPU.CurveChanged += (_, _) => labelFanCurveStatus.Text = Labels.Get("fan_curve_draft");
++        chartGPU.CurveChanged += (_, _) => labelFanCurveStatus.Text = Labels.Get("fan_curve_draft");
++        chartMid.CurveChanged += (_, _) => labelFanCurveStatus.Text = Labels.Get("fan_curve_draft");
++        chartXGM.CurveChanged += (_, _) => labelFanCurveStatus.Text = Labels.Get("fan_curve_draft");
+ 
+         _sensorTimer = new DispatcherTimer
+         {
+@@ -93,7 +93,7 @@
+         {
+             labelManualFanStatus.IsVisible = Fan.ManualFanService.Enabled;
+             labelManualFanStatus.Text = text;
+-            UpdateDisabledState();
++            UpdateFanControlState();
+         });
+     }
+ 
+@@ -882,8 +882,8 @@
+         InitModeCombo();
+         labelMonitorButton.Text = Labels.Get("monitor_button");
+         buttonApplyFans.Content = Labels.Get("apply");
+-        buttonReset.Content = Labels.Get("reset");
+-        buttonDisable.Content = Labels.Get("disable");
++        buttonReset.Content = Labels.Get("fan_curve_discard");
++        buttonDisable.Content = Labels.Get("fan_curve_firmware_button");
+         checkApplyFans.Content = Labels.Get("auto_apply");
+         Avalonia.Controls.ToolTip.SetTip(checkApplyFans, Labels.Get("auto_apply_fans_tooltip"));
+         headerPowerLimits.Text = Labels.Get("power_limits");
+@@ -994,43 +994,14 @@
+         if (wmi == null)
+             return;
+ 
+-        // Try reading current curves from hardware
+-        byte[]? cpuCurve = wmi.GetFanCurve(0);
+-        byte[]? gpuCurve = wmi.GetFanCurve(1);
+-
+-        // Fall back to config or defaults if hardware returned no usable data
+-        if (!IsValidCurve(cpuCurve))
+-        {
+-            cpuCurve = Helpers.AppConfig.GetFanConfig(0);
+-            if (!IsValidCurve(cpuCurve))
+-                cpuCurve = Helpers.AppConfig.GetDefaultCurve(0);
+-        }
+-
+-        if (!IsValidCurve(gpuCurve))
+-        {
+-            gpuCurve = Helpers.AppConfig.GetFanConfig(1);
+-            if (!IsValidCurve(gpuCurve))
+-                gpuCurve = Helpers.AppConfig.GetDefaultCurve(1);
+-        }
+-
+-        chartCPU.CurveData = cpuCurve;
+-        chartGPU.CurveData = gpuCurve;
+-
+-        // Mid fan detection - show chart if curve is valid or RPM is readable
+-        // (matches Windows G-Helper's InitFans logic)
+-        byte[]? midCurve = wmi.GetFanCurve(2);
+-        bool hasMidFan = IsValidCurve(midCurve) || wmi.GetFanRpm(2) > 0;
++        chartCPU.CurveData = LoadFanCurve(0);
++        chartGPU.CurveData = LoadFanCurve(1);
+ 
++        // Detect the mid fan from hardware even when a saved curve exists.
++        bool hasMidFan = IsValidCurve(wmi.GetFanCurve(2)) || wmi.GetFanRpm(2) > 0;
+         if (hasMidFan)
+         {
+-            if (!IsValidCurve(midCurve))
+-            {
+-                midCurve = Helpers.AppConfig.GetFanConfig(2);
+-                if (!IsValidCurve(midCurve))
+-                    midCurve = Helpers.AppConfig.GetDefaultCurve(2);
+-            }
+-
+-            chartMid.CurveData = midCurve;
++            chartMid.CurveData = LoadFanCurve(2);
+             chartMid.IsVisible = true;
+             // Change third row from Auto to Star so all 3 charts share space equally
+             chartGrid.RowDefinitions[2].Height = new Avalonia.Controls.GridLength(1, Avalonia.Controls.GridUnitType.Star);
+@@ -1063,9 +1034,20 @@
+             chartXGM.IsVisible = false;
+         }
+ 
++        labelFanCurveStatus.Text = "";
+         checkApplyFans.IsChecked = Helpers.AppConfig.IsMode("auto_apply_fans");
+ 
+-        UpdateDisabledState();
++        UpdateFanControlState();
++    }
++
++    private static byte[] LoadFanCurve(int fanIndex)
++    {
++        byte[] saved = Helpers.AppConfig.GetFanConfig(fanIndex);
++        if (IsValidCurve(saved))
++            return saved;
++
++        byte[]? hardware = App.Wmi?.GetFanCurve(fanIndex);
++        return IsValidCurve(hardware) ? hardware! : Helpers.AppConfig.GetDefaultCurve(fanIndex);
+     }
+ 
+     /// <summary>
+@@ -1090,157 +1072,69 @@
+         return clamped;
+     }
+ 
+-    private void OnCurveChanged(int fanIndex, byte[] curve)
+-    {
+-        // Save to config
+-        Helpers.AppConfig.SetFanConfig(fanIndex, curve);
+-
+-        // Auto-apply if enabled.
+-        if (checkApplyFans.IsChecked == true)
+-        {
+-            if (fanIndex == 3)
+-            {
+-                try
+-                { USB.XGM.SetFan(ClampXgmCurve(curve)); }
+-                catch (Exception ex) { Helpers.Logger.WriteLine($"XGM.SetFan: {ex.Message}"); }
+-            }
+-            else if (!Fan.ManualFanService.Running)
+-            {
+-                App.Wmi?.SetFanCurve(fanIndex, curve);
+-            }
+-        }
+-    }
+-
+     private void ButtonApplyFans_Click(object? sender, RoutedEventArgs e)
+     {
+-        var wmi = App.Wmi;
+-        if (wmi == null)
++        if (App.Wmi is not Platform.Linux.LinuxAsusWmi wmi)
+             return;
+ 
+-        if (chartCPU.CurveData is { Length: 16 })
+-        {
+-            wmi.SetFanCurve(0, chartCPU.CurveData);
+-            Helpers.AppConfig.SetFanConfig(0, chartCPU.CurveData);
+-        }
++        byte[]?[] curves = chartMid.IsVisible
++            ? [chartCPU.CurveData, chartGPU.CurveData, chartMid.CurveData]
++            : [chartCPU.CurveData, chartGPU.CurveData];
+ 
+-        if (chartGPU.CurveData is { Length: 16 })
++        if (!wmi.TryApplyFanCurves(curves))
+         {
+-            wmi.SetFanCurve(1, chartGPU.CurveData);
+-            Helpers.AppConfig.SetFanConfig(1, chartGPU.CurveData);
++            labelFanCurveStatus.Text = Labels.Get("fan_curve_apply_failed");
++            UpdateFanControlState();
++            return;
+         }
+ 
+-        if (chartMid.IsVisible && chartMid.CurveData is { Length: 16 })
+-        {
+-            wmi.SetFanCurve(2, chartMid.CurveData);
+-            Helpers.AppConfig.SetFanConfig(2, chartMid.CurveData);
+-        }
++        for (int i = 0; i < curves.Length; i++)
++            Helpers.AppConfig.SetFanConfig(i, curves[i]!);
+ 
+-        if (chartXGM.IsVisible && chartXGM.CurveData is { Length: 16 })
++        if (chartXGM.IsVisible && chartXGM.CurveData is { Length: 16 } xgmCurve)
+         {
+-            var clamped = ClampXgmCurve(chartXGM.CurveData);
+             try
+             {
+-                USB.XGM.SetFan(clamped);
+-                Helpers.Logger.WriteLine($"XGM fan curve applied: {BitConverter.ToString(clamped)}");
++                USB.XGM.SetFan(ClampXgmCurve(xgmCurve));
++                Helpers.AppConfig.SetFanConfig(3, xgmCurve);
+             }
+             catch (Exception ex)
+             {
+                 Helpers.Logger.WriteLine($"XGM.SetFan: {ex.Message}");
+             }
+-            Helpers.AppConfig.SetFanConfig(3, chartXGM.CurveData);
+         }
+ 
+-        UpdateDisabledState();
+-        Helpers.Logger.WriteLine("Fan curves applied");
++        labelFanCurveStatus.Text = Labels.Get("fan_curve_applied");
++        UpdateFanControlState();
+     }
+ 
+-    private void ButtonReset_Click(object? sender, RoutedEventArgs e)
+-    {
+-        var wmi = App.Wmi;
+-
+-        // Phase 1: Reset ALL fans to factory defaults (pwm_enable=3).
+-        // Must do all resets before any re-apply because the kernel quirk
+-        // causes pwm_enable=3 on one fan to reset ALL fans.
+-        byte[]? cpuCurve = wmi?.ResetFanCurveToDefaults(0);
+-        byte[]? gpuCurve = wmi?.ResetFanCurveToDefaults(1);
+-        byte[]? midCurve = chartMid.IsVisible ? wmi?.ResetFanCurveToDefaults(2) : null;
+-
+-        // Fall back to hardcoded defaults if kernel reset unsupported
+-        if (!IsValidCurve(cpuCurve))
+-            cpuCurve = Helpers.AppConfig.GetDefaultCurve(0);
+-        if (!IsValidCurve(gpuCurve))
+-            gpuCurve = Helpers.AppConfig.GetDefaultCurve(1);
+-        if (chartMid.IsVisible && !IsValidCurve(midCurve))
+-            midCurve = Helpers.AppConfig.GetDefaultCurve(2);
+-
+-        // Phase 2: Update UI and save config
+-        chartCPU.CurveData = cpuCurve;
+-        chartGPU.CurveData = gpuCurve;
+-        Helpers.AppConfig.SetFanConfig(0, cpuCurve!);
+-        Helpers.AppConfig.SetFanConfig(1, gpuCurve!);
+-
+-        if (chartMid.IsVisible)
+-        {
+-            chartMid.CurveData = midCurve;
+-            Helpers.AppConfig.SetFanConfig(2, midCurve!);
+-        }
+-
+-        if (chartXGM.IsVisible)
+-        {
+-            try
+-            { USB.XGM.Reset(); }
+-            catch (Exception ex) { Helpers.Logger.WriteLine($"XGM.Reset: {ex.Message}"); }
+-
+-            byte[] xgmCurve = Helpers.AppConfig.GetDefaultCurve(3);
+-            chartXGM.CurveData = xgmCurve;
+-            Helpers.AppConfig.SetFanConfig(3, xgmCurve);
+-        }
+-
+-        // Phase 3: Re-apply ALL curves as active custom curves (pwm_enable=1).
+-        // Done after all resets so no subsequent pwm_enable=3 undoes them.
+-        if (cpuCurve is { Length: 16 })
+-            wmi?.SetFanCurve(0, cpuCurve);
+-        if (gpuCurve is { Length: 16 })
+-            wmi?.SetFanCurve(1, gpuCurve);
+-        if (chartMid.IsVisible && midCurve is { Length: 16 })
+-            wmi?.SetFanCurve(2, midCurve);
+-
+-        UpdateDisabledState();
+-        Helpers.Logger.WriteLine("Fan curves reset to firmware defaults and re-applied");
+-    }
++    private void ButtonReset_Click(object? sender, RoutedEventArgs e) => LoadFanCurves();
+ 
+     private void ButtonDisable_Click(object? sender, RoutedEventArgs e)
+     {
+-        var wmi = App.Wmi;
+-        if (wmi == null)
++        if (App.Wmi is not Platform.Linux.LinuxAsusWmi wmi)
+             return;
+ 
+-        wmi.DisableFanCurve(0);
+-        wmi.DisableFanCurve(1);
+-        if (chartMid.IsVisible)
+-            wmi.DisableFanCurve(2);
+-        UpdateDisabledState();
+-
+-        Helpers.Logger.WriteLine("Custom fan curves disabled, using firmware defaults");
++        // Stop auto-apply before handing control back to the firmware.
++        checkApplyFans.IsChecked = false;
++        Helpers.AppConfig.SetMode("auto_apply_fans", 0);
++        labelFanCurveStatus.Text = Labels.Get(wmi.TryRestoreFirmwareFans()
++            ? "fan_curve_firmware_restored"
++            : "fan_curve_restore_failed");
++        UpdateFanControlState();
+     }
+ 
+-    private void UpdateDisabledState()
++    private void UpdateFanControlState()
+     {
+         var wmi = App.Wmi;
+-        // EC follower reads the curves from config, hwmon pwm_enable is moot
+         bool manual = Fan.ManualFanService.Running;
+-        bool cpuEnabled = manual || (wmi?.IsFanCurveEnabled(0) ?? false);
+-        bool gpuEnabled = manual || (wmi?.IsFanCurveEnabled(1) ?? false);
+-        bool midEnabled = manual || !chartMid.IsVisible || (wmi?.IsFanCurveEnabled(2) ?? false);
+-        bool anyDisabled = !cpuEnabled || !gpuEnabled || !midEnabled;
+-
+-        chartCPU.Disabled = !cpuEnabled;
+-        chartGPU.Disabled = !gpuEnabled;
+-        if (chartMid.IsVisible)
+-            chartMid.Disabled = !midEnabled;
+-
+-        // Toggle button visual - accent border when disabled (active state)
+-        buttonDisable.BorderBrush = anyDisabled ? AccentBrush : TransparentBrush;
++        chartCPU.FirmwareControlled = !manual && !(wmi?.IsFanCurveEnabled(0) ?? false);
++        chartGPU.FirmwareControlled = !manual && !(wmi?.IsFanCurveEnabled(1) ?? false);
++        chartMid.FirmwareControlled = !manual && !(wmi?.IsFanCurveEnabled(2) ?? false);
++
++        bool firmware = chartCPU.FirmwareControlled && chartGPU.FirmwareControlled
++            && (!chartMid.IsVisible || chartMid.FirmwareControlled);
++        buttonDisable.BorderBrush = firmware ? AccentBrush : TransparentBrush;
+         buttonDisable.BorderThickness = new Avalonia.Thickness(2);
+     }
+ 
+@@ -1530,19 +1424,17 @@
+ 
+     private void RefreshBoostButton()
+     {
+-        var power = App.Power;
+-        if (power == null)
+-            return;
+-
+-        bool boostEnabled = power.GetCpuBoost();
++        bool? boostEnabled = App.Power?.GetCpuBoost();
++        buttonBoostOn.IsEnabled = boostEnabled.HasValue;
++        buttonBoostOff.IsEnabled = boostEnabled.HasValue;
+         SetBoostButtonState(boostEnabled);
+     }
+ 
+-    private void SetBoostButtonState(bool boostOn)
++    private void SetBoostButtonState(bool? boostOn)
+     {
+-        buttonBoostOn.BorderBrush = boostOn ? AccentBrush : TransparentBrush;
++        buttonBoostOn.BorderBrush = boostOn == true ? AccentBrush : TransparentBrush;
+         buttonBoostOn.BorderThickness = new Avalonia.Thickness(2);
+-        buttonBoostOff.BorderBrush = !boostOn ? AccentBrush : TransparentBrush;
++        buttonBoostOff.BorderBrush = boostOn == false ? AccentBrush : TransparentBrush;
+         buttonBoostOff.BorderThickness = new Avalonia.Thickness(2);
+     }
+ 
+--- a/src/UI/Views/MainWindow.axaml
++++ b/src/UI/Views/MainWindow.axaml
+@@ -457,6 +457,8 @@
+                             <TextBlock Text="100%" HorizontalAlignment="Center" FontSize="11" />
+                         </Button>
+                     </UniformGrid>
++                    <TextBlock x:Name="labelBatteryWriteError" Classes="label-dim"
++                               Margin="2,4,2,0" TextWrapping="Wrap" IsVisible="False" />
+                 </StackPanel>
+             </Border>
+ 
+--- a/src/UI/Views/MainWindow.axaml.cs
++++ b/src/UI/Views/MainWindow.axaml.cs
+@@ -1906,7 +1906,12 @@
+         }
+ 
+         int limit = wmi.GetBatteryChargeLimit();
+-        if (limit > 0)
++        bool canReadLimit = limit is >= 1 and <= 100;
++        sliderBattery.IsEnabled = canReadLimit;
++        buttonBattery60.IsEnabled = canReadLimit;
++        buttonBattery80.IsEnabled = canReadLimit;
++        buttonBattery100.IsEnabled = canReadLimit;
++        if (canReadLimit && _pendingBatteryEdit == null)
+         {
+             _updatingBatterySlider = true;
+             sliderBattery.Value = limit;
+@@ -1915,6 +1920,12 @@
+             // Combined header: "Battery Charge Limit: 80%".
+             labelBattery.Text = Labels.Format("battery_limit_prefix", limit);
+         }
++        else if (!canReadLimit)
++        {
++            string unavailable = Labels.Get("not_available_short");
++            labelBatteryLimit.Text = unavailable;
++            labelBattery.Text = Labels.Get("battery_limit_unavailable");
++        }
+ 
+         // Show discharge/charge rate in battery section header (right side)
+         // and charge percentage in footer ("Charge: 71.5%").
+@@ -1951,11 +1962,11 @@
+     }
+ 
+     private bool _updatingBatterySlider;
+-    private System.Timers.Timer? _batteryDebounce;
++    private IDisposable? _pendingBatteryEdit;
+ 
+     private void SliderBattery_ValueChanged(object? sender, Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+     {
+-        if (_updatingBatterySlider)
++        if (_updatingBatterySlider || !_layoutReady)
+             return;
+ 
+         int limit = (int)e.NewValue;
+@@ -1965,39 +1976,17 @@
+         labelBattery.Text = Labels.Format("battery_limit_prefix", limit);
+ 
+         // Debounce the sysfs write - only write 300ms after the user stops dragging
+-        _batteryDebounce?.Stop();
+-        _batteryDebounce ??= new System.Timers.Timer(300) { AutoReset = false };
+-        _batteryDebounce.Elapsed -= BatteryDebounce_Elapsed;
+-        _batteryDebounce.Elapsed += BatteryDebounce_Elapsed;
+-        _batteryDebounce.Start();
+-    }
+-
+-    private void BatteryDebounce_Elapsed(object? sender, System.Timers.ElapsedEventArgs e)
+-    {
+-        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+-        {
+-            int limit = (int)sliderBattery.Value;
+-            int actual = Battery.BatteryControl.SetBatteryChargeLimit(limit);
+-
+-            labelBatteryLimit.Text = $"{actual}%";
+-            labelBattery.Text = Labels.Format("battery_limit_prefix", actual);
+-
+-            if (actual != limit && actual > 0)
+-            {
+-                _updatingBatterySlider = true;
+-                sliderBattery.Value = actual;
+-                _updatingBatterySlider = false;
+-            }
+-        });
++        _pendingBatteryEdit?.Dispose();
++        _pendingBatteryEdit = DispatcherTimer.RunOnce(() => SetBatteryLimit(limit), TimeSpan.FromMilliseconds(300));
+     }
+ 
+     private void SetBatteryLimit(int percent)
+     {
+-        _batteryDebounce?.Stop();
++        _pendingBatteryEdit?.Dispose();
++        _pendingBatteryEdit = null;
+         int actual = Battery.BatteryControl.SetBatteryChargeLimit(percent);
+-        _updatingBatterySlider = true;
+-        sliderBattery.Value = actual;
+-        _updatingBatterySlider = false;
++        labelBatteryWriteError.Text = Labels.Get("battery_limit_write_failed");
++        labelBatteryWriteError.IsVisible = actual < 0;
+         RefreshBattery();
+     }
+ 
+--- a/src/UI/Views/UpdatesWindow.axaml
++++ b/src/UI/Views/UpdatesWindow.axaml
+@@ -74,7 +74,7 @@
+             </StackPanel>
+ 
+             <!-- System integration files (self-installer) -->
+-            <Grid ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,8,0,0">
++            <Grid x:Name="systemFilesHeader" ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,8,0,0">
+                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6"
+                             Cursor="Hand" Background="Transparent"
+                             VerticalAlignment="Center"
+--- a/src/UI/Views/UpdatesWindow.axaml.cs
++++ b/src/UI/Views/UpdatesWindow.axaml.cs
+@@ -65,6 +65,7 @@
+     public UpdatesWindow()
+     {
+         InitializeComponent();
++        systemFilesHeader.IsVisible = !Helpers.AppConfig.IsLocalDeployment;
+ 
+         Labels.LanguageChanged += ApplyLabels;
+         ApplyLabels();
+@@ -110,6 +111,9 @@
+ 
+     private async void RefreshSystemFiles()
+     {
++        if (Helpers.AppConfig.IsLocalDeployment)
++            return;
++
+         try
+         {
+             // One background status pass (spawns a sudo probe, hashes every
+@@ -582,9 +586,10 @@
+         // Check for G-Helper Linux self-update
+         panelSelfUpdate.Children.Clear();
+         panelSelfUpdate.Children.Add(labelSelfUpdateStatus);
+-        labelSelfUpdateStatus.Text = Labels.Get("checking_updates");
++        labelSelfUpdateStatus.Text = Labels.Get(Helpers.AppConfig.IsLocalDeployment ? "local_deployment_update" : "checking_updates");
+         labelSelfUpdateStatus.Foreground = ColorDim;
+-        Task.Run(async () => await CheckSelfUpdateAsync());
++        if (!Helpers.AppConfig.IsLocalDeployment)
++            Task.Run(async () => await CheckSelfUpdateAsync());
+ 
+         if (isLenovo)
+         {
+@@ -744,6 +749,9 @@
+ 
+     internal static async Task DownloadAndInstallUpdate(string downloadUrl, Button btn)
+     {
++        if (Helpers.AppConfig.IsLocalDeployment)
++            return;
++
+         // NixOS: the binary is in the read-only /nix/store and can't be
+         // replaced in place; a generic binary wouldn't run anyway. Updating
+         // goes through nixos-rebuild instead - see RunNixOSUpdate.
+@@ -1433,7 +1441,7 @@
+ 
+     public static void CheckForUpdateAtStartup(Window owner)
+     {
+-        if (Helpers.AppConfig.Is("skip_update_prompt"))
++        if (Helpers.AppConfig.IsLocalDeployment || Helpers.AppConfig.Is("skip_update_prompt"))
+             return;
+ 
+         Task.Run(async () =>
+--- a/tests/GHelper.Linux.Tests/Fakes.cs
++++ b/tests/GHelper.Linux.Tests/Fakes.cs
+@@ -163,7 +163,7 @@
+     public bool IsOnAcPower() => OnAc;
+ 
+     public void SetCpuBoost(bool enabled) { }
+-    public bool GetCpuBoost() => true;
++    public bool? GetCpuBoost() => true;
+     public void SetPlatformProfile(string profile) { }
+     public string GetPlatformProfile() => "balanced";
+     public string[] GetPlatformProfileChoices() => Array.Empty<string>();
