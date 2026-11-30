@@ -10,6 +10,9 @@ state=$dir/access
 action=${1:-status}
 exec 9>/run/lock/ghelper-jammy-access.lock
 flock -x 9
+if [[ $action == enable-cpu || $action == disable-cpu ]]; then
+    exec /usr/bin/python3 -I -B /usr/lib/ghelper-jammy/cpu-limit.py "$@"
+fi
 
 private_group() {
     [[ $account =~ ^[a-z_][a-z0-9_-]*$ && $gid =~ ^[1-9][0-9]*$ ]] || return 1
@@ -112,5 +115,5 @@ case "$action" in
     status)
         if load_state; then printf '%s (%s)\n' "$account" "$scope"; else echo 'Hardware writes are disabled.'; fi
         ;;
-    *) echo 'Usage: ghelper-jammy-access [enable ACCOUNT fans|battery|all | disable | status]' >&2; exit 2 ;;
+    *) echo 'Usage: ghelper-jammy-access [enable ACCOUNT fans|battery|all | disable | status | enable-cpu ACCOUNT [MHz] | disable-cpu]' >&2; exit 2 ;;
 esac

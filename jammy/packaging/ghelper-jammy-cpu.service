@@ -1,0 +1,26 @@
+[Unit]
+Description=G-Helper Jammy Balanced CPU frequency ceiling
+After=systemd-modules-load.service
+ConditionPathExists=/var/lib/ghelper-jammy-cpu/settings.json
+
+[Service]
+ExecStart=/usr/bin/python3 -I -B /usr/lib/ghelper-jammy/cpu-limit.py serve
+Restart=on-failure
+RestartSec=2s
+RuntimeDirectory=ghelper-jammy-cpu
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_CHOWN
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelModules=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX
+ReadOnlyPaths=/sys
+ReadWritePaths=-/sys/devices/system/cpu/cpufreq /var/lib/ghelper-jammy-cpu
+
+[Install]
+WantedBy=multi-user.target

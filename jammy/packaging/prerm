@@ -1,6 +1,17 @@
 #!/bin/sh
 set -e
 case "$1" in
-    remove) /usr/sbin/ghelper-jammy-access disable ;;
-    upgrade|deconfigure) /usr/sbin/ghelper-jammy-access revoke ;;
+    remove)
+        if [ -f /var/lib/ghelper-jammy-cpu/settings.json ]; then
+            /usr/sbin/ghelper-jammy-access disable-cpu
+        fi
+        /usr/sbin/ghelper-jammy-access disable
+        ;;
+    upgrade|deconfigure)
+        if [ "$1" = upgrade ] && [ -f /var/lib/ghelper-jammy-cpu/settings.json ] &&
+            dpkg --compare-versions "$2" lt '1.0.101-1+jammy5~rc3'; then
+            /usr/sbin/ghelper-jammy-access disable-cpu
+        fi
+        /usr/sbin/ghelper-jammy-access revoke
+        ;;
 esac

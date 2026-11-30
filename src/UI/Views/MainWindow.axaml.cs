@@ -28,6 +28,10 @@ public partial class MainWindow : Window
     private int _lastKbdBrightness = -1;
     private int _currentPerfMode = -1;
     private int _currentGpuMode = -1;  // 0=Eco, 1=Standard, 2=Optimized (auto), 3=Ultimate (MUX=0)
+    private readonly SemaphoreSlim _cpuLimitRequest = new(1, 1);
+    private BalancedCpuLimitStatus? _cpuLimitStatus;
+    private bool _cpuLimitPending;
+    private string? _cpuLimitFeedback;
 
     // Easter egg: click version label 7 times → arcade game
     private int _versionClickCount;
@@ -51,6 +55,9 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        panelCpuLimit.IsVisible = AppConfig.IsLocalDeployment &&
+            System.IO.File.Exists("/sys/firmware/acpi/platform_profile") &&
+            System.IO.Directory.Exists("/sys/devices/system/cpu/cpufreq");
         panelAudio.IsVisible = !Helpers.AppConfig.Is("disable_audio");
         Labels.LanguageChanged += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => ApplyLabels());
         InitDonate();
@@ -63,6 +70,7 @@ public partial class MainWindow : Window
         _refreshTimer.Tick += (_, _) =>
         {
             RefreshSensorData();
+            _ = RefreshCpuLimitAsync();
             // Every ~20s: refresh battery, prune dead peripherals, re-scan.
             if (++_batteryRefreshCounter >= 10)
             {
@@ -335,6 +343,8 @@ public partial class MainWindow : Window
 
         // Refresh dynamic labels
         RefreshPerformanceMode();
+        DisplayCpuLimit();
+        _ = RefreshCpuLimitAsync();
         RefreshGpuMode();
         RefreshScreen();
         RefreshBattery();
@@ -475,6 +485,87 @@ public partial class MainWindow : Window
     private void ButtonSilent_Click(object? sender, RoutedEventArgs e) => SetPerformanceMode(2);
     private void ButtonBalanced_Click(object? sender, RoutedEventArgs e) => SetPerformanceMode(0);
     private void ButtonTurbo_Click(object? sender, RoutedEventArgs e) => SetPerformanceMode(1);
+
+    private void DisplayCpuLimit()
+    {
+        labelCpuLimit.Text = Labels.Get("balanced_cpu_limit");
+        Avalonia.Automation.AutomationProperties.SetName(textCpuLimit, labelCpuLimit.Text);
+        buttonCpuLimitApply.Content = Labels.Get("apply");
+        buttonCpuLimitReset.Content = Labels.Get("balanced_cpu_limit_reset");
+        var status = _cpuLimitStatus;
+        panelCpuLimitInput.IsVisible = status != null;
+        buttonCpuLimitReset.IsEnabled = status?.ConfiguredMhz > 0 && !_cpuLimitPending;
+        buttonCpuLimitApply.IsEnabled = status != null && !_cpuLimitPending;
+        string message = status switch
+        {
+            null => Labels.Get("balanced_cpu_limit_unavailable"),
+            { ConfiguredMhz: 0 } => Labels.Get("balanced_cpu_limit_off"),
+            { Balanced: false } => Labels.Format("balanced_cpu_limit_waiting", status.ConfiguredMhz),
+            { CurrentMinKhz: var low, CurrentMaxKhz: var high } when low != high =>
+                Labels.Format("balanced_cpu_limit_range", status.ConfiguredMhz, low / 1000d, high / 1000d),
+            _ => Labels.Format("balanced_cpu_limit_active", status.ConfiguredMhz, status.CurrentMaxKhz / 1000d),
+        };
+        labelCpuLimitStatus.Text = _cpuLimitFeedback ?? message;
+    }
+
+    private async Task RefreshCpuLimitAsync(int? mhz = null)
+    {
+        if (!panelCpuLimit.IsVisible || _cpuLimitPending)
+            return;
+        if (mhz.HasValue)
+        {
+            _cpuLimitPending = true;
+            DisplayCpuLimit();
+            await _cpuLimitRequest.WaitAsync();
+        }
+        else if (!_cpuLimitRequest.Wait(0))
+        {
+            return;
+        }
+        try
+        {
+            var result = await BalancedCpuLimit.RequestAsync(mhz);
+            if (result is { Error: null })
+            {
+                if (_cpuLimitStatus?.ConfiguredMhz != result.ConfiguredMhz || mhz.HasValue)
+                    textCpuLimit.Text = (result.ConfiguredMhz > 0 ? result.ConfiguredMhz : result.MaxMhz).ToString();
+                _cpuLimitStatus = result;
+                if (mhz.HasValue)
+                    _cpuLimitFeedback = null;
+            }
+            else if (mhz.HasValue)
+            {
+                Logger.WriteLine($"Balanced CPU ceiling request failed: {result?.Error}");
+                _cpuLimitFeedback = Labels.Get("balanced_cpu_limit_failed");
+            }
+            else
+            {
+                _cpuLimitStatus = null;
+            }
+        }
+        finally
+        {
+            if (mhz.HasValue)
+                _cpuLimitPending = false;
+            _cpuLimitRequest.Release();
+            DisplayCpuLimit();
+        }
+    }
+
+    private async void ButtonCpuLimitApply_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_cpuLimitStatus is not { } status)
+            return;
+        if (!int.TryParse(textCpuLimit.Text, out int mhz) || mhz < status.MinMhz || mhz > status.MaxMhz)
+        {
+            _cpuLimitFeedback = Labels.Format("balanced_cpu_limit_input", status.MinMhz, status.MaxMhz);
+            DisplayCpuLimit();
+            return;
+        }
+        await RefreshCpuLimitAsync(mhz);
+    }
+
+    private async void ButtonCpuLimitReset_Click(object? sender, RoutedEventArgs e) => await RefreshCpuLimitAsync(0);
 
     private FansWindow? _fansWindow;
 

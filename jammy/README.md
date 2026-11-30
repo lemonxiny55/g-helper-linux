@@ -33,6 +33,21 @@ The launcher mounts only the authorized attributes writable. Fan curve
 writes target the ASUS `asus_custom_fan_curve` device and battery writes
 target only `charge_control_end_threshold`.
 
+The Balanced CPU ceiling is a separate opt-in for `amd-pstate-epp` systems
+with a Balanced platform profile. Enable it for your account, then enter a
+value in MHz in the performance panel and choose **Apply**.
+
+```sh
+sudo ghelper-jammy-access enable-cpu "$(id -un)"
+```
+
+The system service applies the saved ceiling at boot and whenever Balanced
+becomes active. Leaving Balanced restores the previous ceilings. **Use system
+limit** also clears the saved setting. The app uses a local socket restricted
+to the authorized account, and the service writes only `scaling_max_freq`.
+To remove only this permission and restore the previous CPU ceilings, run
+`sudo ghelper-jammy-access disable-cpu`.
+
 Install a newer local DEB with the same command. New-format grants survive an
 upgrade. An upgrade from a personalized Jammy1–4 package requires selecting
 access again. Exit the old app before installing. Avoid running a second
@@ -48,7 +63,7 @@ sudo ghelper-jammy-access disable
 sudo apt purge ghelper-jammy
 ```
 
-The package removes its permission records, udev rules and battery service.
+The package removes its permission records, udev rules and boot services.
 The personal data directory `~/.local/state/ghelper-jammy` can be backed up
 and removed separately if you choose. To roll back the package, install a
 previous verified DEB and read its permission instructions.

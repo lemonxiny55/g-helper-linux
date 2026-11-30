@@ -35,6 +35,15 @@ public static class ChineseSimplified
         ["mode_unknown"] = "未知",
         ["mode_custom"] = "自定义 {0}",
         ["mode_prefix"] = "模式：{0}",
+        ["balanced_cpu_limit"] = "均衡档 CPU 频率上限",
+        ["balanced_cpu_limit_reset"] = "使用系统上限",
+        ["balanced_cpu_limit_unavailable"] = "需要 Jammy CPU 调节权限及受支持的 CPU 调频驱动。",
+        ["balanced_cpu_limit_off"] = "当前使用系统上限。",
+        ["balanced_cpu_limit_waiting"] = "已保存 {0} MHz，进入均衡档时应用。",
+        ["balanced_cpu_limit_active"] = "开机设置 {0} MHz，当前上限 {1:0.###} MHz。",
+        ["balanced_cpu_limit_range"] = "开机设置 {0} MHz，当前上限范围 {1:0.###}–{2:0.###} MHz。",
+        ["balanced_cpu_limit_input"] = "请输入 {0} 到 {1} MHz 之间的整数。",
+        ["balanced_cpu_limit_failed"] = "无法验证 CPU 频率设置。",
         ["fans_power"] = "风扇 + 功率",
 
         // GPU MODES

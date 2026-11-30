@@ -98,6 +98,16 @@
                             </StackPanel>
                         </Button>
                     </UniformGrid>
+                    <StackPanel x:Name="panelCpuLimit" IsVisible="False" Margin="2,10,2,0" Spacing="5">
+                        <TextBlock x:Name="labelCpuLimit" TextWrapping="Wrap" />
+                        <WrapPanel x:Name="panelCpuLimitInput" IsVisible="False" Orientation="Horizontal">
+                            <TextBox x:Name="textCpuLimit" Width="78" MaxLength="7" Margin="0,0,6,0" />
+                            <TextBlock Text="MHz" VerticalAlignment="Center" Margin="0,0,7,0" />
+                            <Button x:Name="buttonCpuLimitApply" Margin="0,0,6,0" Click="ButtonCpuLimitApply_Click" />
+                            <Button x:Name="buttonCpuLimitReset" Click="ButtonCpuLimitReset_Click" />
+                        </WrapPanel>
+                        <TextBlock x:Name="labelCpuLimitStatus" Classes="label-dim" TextWrapping="Wrap" />
+                    </StackPanel>
                 </StackPanel>
             </Border>
 

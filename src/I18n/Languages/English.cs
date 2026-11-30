@@ -37,6 +37,15 @@ public static class English
         ["mode_unknown"] = "Unknown",
         ["mode_custom"] = "Custom {0}",
         ["mode_prefix"] = "Mode: {0}",
+        ["balanced_cpu_limit"] = "Balanced CPU frequency ceiling",
+        ["balanced_cpu_limit_reset"] = "Use system limit",
+        ["balanced_cpu_limit_unavailable"] = "Requires the Jammy CPU permission and a supported CPU frequency driver.",
+        ["balanced_cpu_limit_off"] = "Using the system limit.",
+        ["balanced_cpu_limit_waiting"] = "{0} MHz saved. Applies when Balanced is active.",
+        ["balanced_cpu_limit_active"] = "{0} MHz saved for boot. Current ceiling {1:0.###} MHz.",
+        ["balanced_cpu_limit_range"] = "{0} MHz saved for boot. Current ceilings {1:0.###}–{2:0.###} MHz.",
+        ["balanced_cpu_limit_input"] = "Enter a whole number from {0} to {1} MHz.",
+        ["balanced_cpu_limit_failed"] = "Could not verify the CPU frequency setting.",
         ["fans_power"] = "Fans + Power",
 
         // GPU MODES

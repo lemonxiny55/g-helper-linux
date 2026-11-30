@@ -4,4 +4,7 @@ if [ "$1" = configure ]; then
     if [ -d /run/udev ]; then udevadm control --reload-rules; fi
     if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
     /usr/sbin/ghelper-jammy-access sync
+    if [ -d /run/systemd/system ] && [ -f /var/lib/ghelper-jammy-cpu/settings.json ]; then
+        systemctl try-restart ghelper-jammy-cpu.service
+    fi
 fi
