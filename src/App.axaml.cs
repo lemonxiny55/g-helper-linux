@@ -239,6 +239,10 @@ public class App : Application
 
                 Task.Run(() => AutoScreen(init: true));
             }
+            else
+            {
+                ApplyLocalFansOnStartup();
+            }
             Battery.BatteryControl.AutoBattery(init: true);
 
             // Init fan sensor defaults for model-specific RPM formatting
@@ -1265,6 +1269,42 @@ public class App : Application
         OptimalBrightness.OnPowerStateChanged();
 
         AnimeMatrix?.SetBatteryAuto();
+    }
+
+    private static void ApplyLocalFansOnStartup()
+    {
+        if (Wmi is not LinuxAsusWmi asus || !asus.CanWriteFanCurves())
+        {
+            Logger.WriteLine("Startup fans: no complete writable ASUS curve interface");
+            return;
+        }
+
+        int thermalPolicy = asus.GetThrottleThermalPolicy();
+        if (thermalPolicy is < 0 or > 2)
+        {
+            Logger.WriteLine("Startup fans: firmware thermal policy could not be identified");
+            return;
+        }
+
+        int selected = GHelper.Linux.Mode.Modes.GetCurrent();
+        int current = GHelper.Linux.Mode.Modes.GetBase(selected) == thermalPolicy ? selected : thermalPolicy;
+        var channels = Enumerable.Range(0, asus.FanCount);
+        if (AppConfig.Is($"auto_apply_fans_{current}")
+            && asus.TryApplyFanCurves(channels.Select(fan => AppConfig.GetFanConfigForMode(fan, current)).ToArray()))
+        {
+            Logger.WriteLine($"Startup fans: verified saved curves for mode {current}");
+            return;
+        }
+
+        if (channels.Any(asus.IsFanCurveEnabled))
+        {
+            bool restored = asus.TryRestoreFirmwareFans();
+            Logger.WriteLine($"Startup fans: firmware restore verified: {restored}");
+        }
+        else
+        {
+            Logger.WriteLine($"Startup fans: left firmware in control for mode {current}");
+        }
     }
 
     /// <summary>

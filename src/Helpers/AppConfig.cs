@@ -328,8 +328,10 @@ public static class AppConfig
     // Fan curve config
 
     public static string GetFanParamName(int fanIndex, string paramName = "fan_profile")
+        => GetFanParamNameForMode(fanIndex, GetCurrentMode(), paramName);
+
+    private static string GetFanParamNameForMode(int fanIndex, int mode, string paramName)
     {
-        int mode = GetCurrentMode();
         string fanName = fanIndex switch
         {
             1 => "gpu",
@@ -340,12 +342,23 @@ public static class AppConfig
         return $"{paramName}_{fanName}_{mode}";
     }
 
-    public static byte[] GetFanConfig(int fanIndex)
+    public static byte[] GetFanConfig(int fanIndex) => GetFanConfigForMode(fanIndex, GetCurrentMode());
+
+    public static byte[] GetFanConfigForMode(int fanIndex, int mode)
     {
-        string? curveString = GetString(GetFanParamName(fanIndex));
-        if (curveString != null)
+        string? curveString = GetString(GetFanParamNameForMode(fanIndex, mode, "fan_profile"));
+        if (curveString == null)
+            return Array.Empty<byte>();
+
+        try
+        {
             return StringToBytes(curveString);
-        return Array.Empty<byte>();
+        }
+        catch (Exception ex) when (ex is FormatException or OverflowException)
+        {
+            Logger.WriteLine($"Invalid saved fan curve for channel {fanIndex}, mode {mode}");
+            return Array.Empty<byte>();
+        }
     }
 
     public static void SetFanConfig(int fanIndex, byte[] curve)

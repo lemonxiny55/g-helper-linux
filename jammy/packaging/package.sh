@@ -4,7 +4,7 @@ umask 022
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 p="$root/jammy/packaging"
 out="$root/release-out"
-version=1.0.101-1+jammy5~rc1
+version=1.0.101-1+jammy5~rc2
 archive="$out/ghelper-jammy_${version}_amd64.deb"
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
@@ -20,6 +20,8 @@ install -Dm644 "$p/hardware-sysfs.sh" "$stage/usr/lib/ghelper-jammy/hardware-sys
 install -Dm644 "$p/ghelper-jammy-battery@.service" "$stage/lib/systemd/system/ghelper-jammy-battery@.service"
 install -Dm644 "$p/72-ghelper-jammy.rules" "$stage/lib/udev/rules.d/72-ghelper-jammy.rules"
 install -Dm644 "$p/ghelper-jammy.desktop" "$stage/usr/share/applications/ghelper-jammy.desktop"
+desktop-file-validate "$p/ghelper-jammy-autostart.desktop"
+install -Dm644 "$p/ghelper-jammy-autostart.desktop" "$stage/etc/xdg/autostart/ghelper-jammy.desktop"
 install -Dm644 "$root/install/ghelper.png" "$stage/usr/share/icons/hicolor/256x256/apps/ghelper-jammy.png"
 install -Dm644 "$root/LICENSE" "$stage/usr/share/doc/ghelper-jammy/copyright"
 for doc in THIRD-PARTY.md SOURCE-REFERENCES.tsv CHANGELOG.md; do

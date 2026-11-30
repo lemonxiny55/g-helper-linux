@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=G-Helper (Jammy)
+Exec=/usr/bin/ghelper-jammy --jammy-autostart
+TryExec=/usr/bin/ghelper-jammy
+Icon=ghelper-jammy
+Terminal=false
+NoDisplay=true
+StartupNotify=false

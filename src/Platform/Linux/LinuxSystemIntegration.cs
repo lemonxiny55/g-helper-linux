@@ -65,6 +65,10 @@ public class LinuxSystemIntegration : ISystemIntegration
 
     public void SetAutostart(bool enabled)
     {
+        // The Jammy launcher checks the saved preference at desktop login.
+        if (Helpers.AppConfig.IsLocalDeployment)
+            return;
+
         if (enabled)
         {
             Directory.CreateDirectory(_autostartDir);

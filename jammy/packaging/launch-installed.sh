@@ -5,8 +5,26 @@ umask 077
 session_runtime=${XDG_RUNTIME_DIR:?Start G-Helper from your graphical session}
 private_home=$HOME/.local/state/ghelper-jammy/home
 private_runtime="$session_runtime/ghelper-jammy"
-mkdir -p "$private_home/.config/ghelper" "$private_runtime"
 config="$private_home/.config/ghelper/config.json"
+if [[ ${1:-} == --jammy-autostart ]]; then
+    shift
+    [[ -r $config ]] || exit 0
+    if ! /usr/bin/python3 -I -B - "$config" <<'PYCODE'
+import json
+import sys
+
+try:
+    with open(sys.argv[1]) as stream:
+        value = json.load(stream).get("autostart")
+    sys.exit(0 if type(value) is int and value == 1 else 1)
+except (OSError, ValueError, AttributeError):
+    sys.exit(1)
+PYCODE
+    then
+        exit 0
+    fi
+fi
+mkdir -p "$private_home/.config/ghelper" "$private_runtime"
 if [[ ! -e "$config" ]]; then
     (set -o noclobber; printf '%s\n' '{"autostart":0}' > "$config") 2>/dev/null || test -f "$config"
 fi

@@ -384,6 +384,37 @@ public class LinuxAsusWmi : IHardwareControl
         }
     }
 
+    // Opening without truncating or writing checks both DAC and the mount's
+    // read-only flag. Require the whole batch before trying to apply it.
+    public bool CanWriteFanCurves()
+    {
+        if (_asusFanCurveHwmonDir == null)
+            return false;
+
+        try
+        {
+            for (int fan = 0; fan < FanCount; fan++)
+            {
+                ProbeWriteAccess(FanCurvePath(fan, "enable"));
+                for (int i = 1; i <= 8; i++)
+                {
+                    ProbeWriteAccess(FanCurvePath(fan, $"auto_point{i}_temp"));
+                    ProbeWriteAccess(FanCurvePath(fan, $"auto_point{i}_pwm"));
+                }
+            }
+            return true;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            return false;
+        }
+    }
+
+    private static void ProbeWriteAccess(string path)
+    {
+        using var stream = File.Open(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
+    }
+
     public bool TryApplyFanCurves(IReadOnlyList<byte[]?> curves)
     {
         if (_asusFanCurveHwmonDir == null || curves.Count != FanCount || !curves.All(IsValidFanCurve))
@@ -391,12 +422,15 @@ public class LinuxAsusWmi : IHardwareControl
 
         lock (_fanCurveLock)
         {
-            // Stage both curves before either is activated. A point write clears
-            // the kernel's enabled flag, and is not sent to the firmware yet.
-            bool applied = Enumerable.Range(0, curves.Count)
-                .All(index => TryStageFanCurve(index, curves[index]!))
-                && Enumerable.Range(0, curves.Count).All(index => SetFanCurveMode(index, 1))
-                && Enumerable.Range(0, curves.Count).All(IsFanCurveEnabled);
+            var channels = Enumerable.Range(0, curves.Count);
+            if (channels.All(index => IsFanCurveEnabled(index) && FanCurveMatches(index, curves[index]!)))
+                return true;
+
+            // Stage all curves before either is activated. A point write clears
+            // the kernel's enabled flag and is not sent to the firmware yet.
+            bool applied = channels.All(index => TryStageFanCurve(index, curves[index]!))
+                && channels.All(index => SetFanCurveMode(index, 1))
+                && channels.All(index => IsFanCurveEnabled(index) && FanCurveMatches(index, curves[index]!));
             if (!applied)
             {
                 bool restored = TryRestoreFirmwareFans();
@@ -447,13 +481,26 @@ public class LinuxAsusWmi : IHardwareControl
         {
             // The 6.8 driver floors PWM * 100 / 255 when sending it to the EC.
             // Round up here to preserve the user-selected whole percentage.
-            int pwm = (curve[8 + i] * 255 + 99) / 100;
+            int pwm = ToRawFanPwm(curve[8 + i]);
             if (!SysfsHelper.WriteInt(FanCurvePath(fanIndex, $"auto_point{i + 1}_temp"), curve[i])
                 || !SysfsHelper.WriteInt(FanCurvePath(fanIndex, $"auto_point{i + 1}_pwm"), pwm))
                 return false;
         }
         return true;
     }
+
+    private bool FanCurveMatches(int fanIndex, byte[] curve)
+    {
+        for (int i = 0; i < 8; i++)
+        {
+            if (SysfsHelper.ReadInt(FanCurvePath(fanIndex, $"auto_point{i + 1}_temp")) != curve[i]
+                || SysfsHelper.ReadInt(FanCurvePath(fanIndex, $"auto_point{i + 1}_pwm")) != ToRawFanPwm(curve[8 + i]))
+                return false;
+        }
+        return true;
+    }
+
+    private static int ToRawFanPwm(int dutyPercent) => (dutyPercent * 255 + 99) / 100;
 
     private string FanCurvePath(int fanIndex, string suffix)
         => Path.Combine(_asusFanCurveHwmonDir!, $"pwm{fanIndex + 1}_{suffix}");
