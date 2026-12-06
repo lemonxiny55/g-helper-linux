@@ -3,6 +3,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 
@@ -16,8 +17,13 @@ class CpuLimitTest(unittest.TestCase):
         root = Path(scratch.name)
         self.policies = root / 'cpufreq'
         self.profile = root / 'profile'
-        cpu.update(CPUFREQ=self.policies, PROFILE=self.profile, RUNTIME=root, SETTINGS=root / 'settings.json')
+        runtime = root / 'run'
+        runtime.mkdir()
+        state = root / 'state'
+        state.mkdir()
+        cpu.update(CPUFREQ=self.policies, PROFILE=self.profile, RUNTIME=runtime, SETTINGS=state / 'settings.json')
         self.profile.write_text('balanced\n')
+        self.profile.with_name('platform_profile_choices').write_text('quiet balanced performance\n')
         for index, maximum in enumerate((5313000, 4900000)):
             policy = self.policies / f'policy{index}'
             policy.mkdir(parents=True)
@@ -85,6 +91,54 @@ class CpuLimitTest(unittest.TestCase):
         self.assertEqual(self.ceilings(), [4000000, 3700000])
         cpu['reconcile'](0)
         self.assertEqual(self.ceilings(), [5313000, 3700000])
+
+    def test_default_grant_and_disable_restore(self):
+        account = SimpleNamespace(pw_name='tester', pw_uid=1701, pw_gid=1707)
+        pwd = SimpleNamespace(getpwnam=lambda _: account, getpwall=lambda: [account])
+        grp = SimpleNamespace(getgrgid=lambda _: SimpleNamespace(gr_mem=[]))
+        calls = []
+        with patch.dict(cpu, pwd=pwd, grp=grp, systemctl=lambda *args: calls.append(args),
+                        request=lambda *_: {'configuredMhz': 0}):
+            cpu['enable']('tester', None)
+            settings = cpu['read_json'](cpu['SETTINGS'])
+            self.assertEqual(settings, {'uid': 1701, 'gid': 1707, 'target': 0})
+            self.assertEqual(self.ceilings(), [5313000, 4900000])
+            cpu['set_target'](settings, 4000)
+            cpu['disable']()
+        self.assertEqual(self.ceilings(), [5313000, 4900000])
+        self.assertFalse(cpu['SETTINGS'].exists())
+        self.assertEqual(calls, [('enable', '--now'), ('stop',), ('disable',)])
+
+    def test_failed_new_grant_restores_hardware_and_removes_state(self):
+        account = SimpleNamespace(pw_name='tester', pw_uid=1701, pw_gid=1707)
+        pwd = SimpleNamespace(getpwnam=lambda _: account, getpwall=lambda: [account])
+        grp = SimpleNamespace(getgrgid=lambda _: SimpleNamespace(gr_mem=[]))
+
+        def fail_request(*_):
+            cpu['reconcile'](4000)
+            raise ValueError('simulated failed service response')
+
+        with patch.dict(cpu, pwd=pwd, grp=grp, systemctl=lambda *_: None, request=fail_request):
+            with self.assertRaisesRegex(ValueError, 'simulated failed service response'):
+                cpu['enable']('tester', 4000)
+        self.assertEqual(self.ceilings(), [5313000, 4900000])
+        self.assertFalse(cpu['SETTINGS'].exists())
+
+    def test_reject_root_shared_group_and_invalid_limit(self):
+        account = SimpleNamespace(pw_name='tester', pw_uid=0, pw_gid=1707)
+        pwd = SimpleNamespace(getpwnam=lambda _: account, getpwall=lambda: [account])
+        group = SimpleNamespace(gr_mem=['other'])
+        grp = SimpleNamespace(getgrgid=lambda _: group)
+        with patch.dict(cpu, pwd=pwd, grp=grp):
+            with self.assertRaisesRegex(ValueError, 'dedicated primary group'):
+                cpu['enable']('tester', None)
+            account.pw_uid = 1701
+            with self.assertRaisesRegex(ValueError, 'dedicated primary group'):
+                cpu['enable']('tester', None)
+        with self.assertRaisesRegex(ValueError, '400 to 5313 MHz'):
+            cpu['set_target']({'target': 0}, 350)
+        self.assertFalse(cpu['SETTINGS'].exists())
+        self.assertEqual(self.ceilings(), [5313000, 4900000])
 
 
 if __name__ == '__main__':

@@ -265,27 +265,37 @@ def enable(account, mhz):
     if 'balanced' not in choices or (mhz is not None and mhz and not lo <= mhz <= hi):
         raise ValueError(f'A Balanced profile and a CPU ceiling in {lo}–{hi} MHz are required')
     settings = read_json(SETTINGS)
-    if settings is None:
+    new_grant = settings is None
+    if new_grant:
         SETTINGS.parent.mkdir(mode=0o700, exist_ok=True)
         save_json(SETTINGS, {'uid': user.pw_uid, 'gid': user.pw_gid, 'target': mhz or 0})
     elif (settings['uid'], settings['gid']) != (user.pw_uid, user.pw_gid):
         raise ValueError('Disable the existing CPU grant before changing account')
-    systemctl('enable', '--now')
-    for _ in range(50):
-        try:
-            command = 'STATUS' if mhz is None else f'SET {mhz}'
-            print(json.dumps(request(RUNTIME / 'control.sock', command)))
-            return
-        except (ConnectionError, FileNotFoundError):
-            time.sleep(.1)
-    raise OSError('The CPU frequency service did not start')
+    try:
+        systemctl('enable', '--now')
+        for _ in range(50):
+            try:
+                command = 'STATUS' if mhz is None else f'SET {mhz}'
+                print(json.dumps(request(RUNTIME / 'control.sock', command)))
+                return
+            except (ConnectionError, FileNotFoundError):
+                time.sleep(.1)
+        raise OSError('The CPU frequency service did not start')
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        if new_grant:
+            disable()
+        raise
 
 
 def disable():
     if SETTINGS.is_file():
         systemctl('stop')
-        reconcile(0)
-        systemctl('disable')
+        try:
+            reconcile(0)
+            systemctl('disable')
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            systemctl('start')
+            raise
         SETTINGS.unlink()
         (RUNTIME / 'ceilings.json').unlink(missing_ok=True)
         (RUNTIME / 'control.sock').unlink(missing_ok=True)

@@ -14,8 +14,9 @@ mkdir -p "$root"/{usr/bin,usr/sbin,lib64,lib/x86_64-linux-gnu,var/lib/dpkg,etc,r
 ln -s usr/bin "$root/bin"
 ln -s usr/sbin "$root/sbin"
 touch "$root/var/lib/dpkg/status"
-for name in bash dash dpkg dpkg-deb dpkg-split id getent awk readlink cat rm mv mkdir rmdir cmp stat chmod cut install mktemp sleep flock tar xz basename gzip timeout tee sed grep touch ln readelf env chgrp chown true tr dpkg-query find sort wc stat date diff ldconfig start-stop-daemon; do
+for name in bash dash dpkg dpkg-deb dpkg-split id getent awk readlink cat rm mv mkdir rmdir cmp stat chmod cut install mktemp sleep flock tar xz basename gzip timeout tee sed grep touch ln readelf env chgrp chown true tr dpkg-query find sort wc stat date diff ldconfig start-stop-daemon python3; do
     exe=$(command -v "$name" || true)
+    if [[ $name == python3 ]]; then exe=/usr/bin/python3; fi
     [[ $exe == /* ]] || exe="/usr/bin/$name"
     [[ -x $exe ]] || continue
     place=usr/bin
@@ -62,7 +63,7 @@ printf '%s\n' "$*" >> /run/fixture-systemctl
 case "$1" in
  enable) mkdir -p /etc/systemd/system/multi-user.target.wants; ln -sf "/lib/systemd/system/ghelper-jammy-battery@.service" "/etc/systemd/system/multi-user.target.wants/$2" ;;
  disable) rm -f "/etc/systemd/system/multi-user.target.wants/$2" ;;
- daemon-reload|stop) ;;
+ daemon-reload|stop|try-restart) ;;
  *) exit 127 ;;
 esac
 CTL
@@ -73,6 +74,9 @@ cat > "$root/check" <<'CHECK'
 set -euo pipefail
 umask 022
 cfg=/etc/ghelper-jammy/access
+cpu_cfg=/var/lib/ghelper-jammy-cpu/settings.json
+cpu_run=/run/ghelper-jammy-cpu
+policy=/sys/devices/system/cpu/cpufreq/policy0
 battery=/sys/devices/LNXSYSTM:00/PNP0C0A:01/power_supply/BAT1
 fans=/sys/devices/platform/asus-nb-wmi/hwmon/hwmon9
 mkdir -p "$battery" "$fans" /sys/class/power_supply /sys/fixture
@@ -99,6 +103,7 @@ dpkg --force-depends -i /packages/current.deb
 [[ ! -e /opt/ghelper-jammy/1.0.101/fan-account ]]
 [[ ! -L /lib/systemd/system/multi-user.target.wants/ghelper-jammy-battery.service ]]
 [[ ! -e $cfg ]]
+[[ ! -e $cpu_cfg && ! -e $cpu_run ]]
 ! grep -q '^enable ' /run/fixture-systemctl
 [[ $(real-stat -c %a "$battery/charge_control_end_threshold") == 644 ]]
 [[ $(real-stat -c %a "$fans/pwm1_enable") == 644 ]]
@@ -121,22 +126,42 @@ if ghelper-jammy-access boot shared-a; then exit 1; fi
 ghelper-jammy-access boot tester
 [[ $(<"$battery/charge_control_end_threshold") == 100 ]]
 
-# A normal dpkg replacement, exercising prerm upgrade and postinst configure.
+# A configured CPU grant has already been applied in the current boot.
+mkdir -p "${cpu_cfg%/*}" "$cpu_run" "$policy"
+printf '{"uid":1701,"gid":1707,"target":4000}\n' > "$cpu_cfg"
+printf '{"policy0":{"cpus":["0"],"original":5313000,"managed":[4000000]}}\n' > "$cpu_run/ceilings.json"
+printf 'amd-pstate-epp\n' > "$policy/scaling_driver"
+printf '0\n' > "$policy/related_cpus"
+printf '400000\n' > "$policy/scaling_min_freq"
+printf '5313000\n' > "$policy/cpuinfo_max_freq"
+printf '4000000\n' > "$policy/scaling_max_freq"
+mkdir -p /etc/systemd/system/multi-user.target.wants
+ln -s /lib/systemd/system/ghelper-jammy-cpu.service /etc/systemd/system/multi-user.target.wants/ghelper-jammy-cpu.service
+
+# A normal dpkg replacement retains the grant, saved target, and ceiling.
 dpkg --force-depends -i /packages/current.deb
 [[ $(<"$cfg") == 'tester 1707 battery' ]]
 [[ $(real-stat -c %a "$battery/charge_control_end_threshold") == 664 ]]
+[[ $(<"$cpu_cfg") == '{"uid":1701,"gid":1707,"target":4000}' ]]
+[[ $(<"$policy/scaling_max_freq") == 4000000 ]]
+grep -q '^try-restart ghelper-jammy-cpu.service$' /run/fixture-systemctl
 dpkg --purge ghelper-jammy
 [[ ! -e $cfg && ! -e /usr/sbin/ghelper-jammy-access ]]
+[[ ! -e $cpu_cfg && ! -e $cpu_run ]]
+[[ ! -L /etc/systemd/system/multi-user.target.wants/ghelper-jammy-cpu.service ]]
+[[ $(<"$policy/scaling_max_freq") == 5313000 ]]
 [[ ! -L /etc/systemd/system/multi-user.target.wants/ghelper-jammy-battery@tester.service ]]
 [[ $(real-stat -c %a "$battery/charge_control_end_threshold") == 644 ]]
 [[ $(<"$battery/charge_control_end_threshold") == 100 ]]
 [[ $(<"$fans/pwm1_enable") == 2 ]]
 [[ $(real-stat -c %a /sys/fixture/untouched) == 644 && $(</sys/fixture/untouched) == 55 ]]
-echo 'PASS: package install, replacement, purge, both permission scopes, account rejection and untouched hardware values'
+echo 'PASS: install defaults, grant retention on replacement, CPU ceiling restoration on purge, scoped access and untouched hardware values'
 CHECK
 chmod 0755 "$root/check"
 mounts=()
 if [[ -f "$fixture/legacy.deb" ]]; then mounts=(--ro-bind "$fixture/legacy.deb" /packages/legacy.deb); fi
+python_lib=$(/usr/bin/python3 -I -B -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')
 bwrap --unshare-user --uid 0 --gid 0 --cap-add ALL --unshare-pid --unshare-net \
     --bind "$root" / --proc /proc --dev /dev --ro-bind "$package" /packages/current.deb \
+    --ro-bind "$python_lib" "$python_lib" \
     "${mounts[@]}" --clearenv --setenv PATH /usr/sbin:/usr/bin:/sbin:/bin --setenv LC_ALL C --chdir / -- /check

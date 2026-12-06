@@ -1,20 +1,21 @@
 # G-Helper Linux for Ubuntu 22.04 · amd64 preview
 
-[简体中文](README.zh-CN.md) · [Upstream](https://github.com/utajum/g-helper-linux) · [Changelog](docs/CHANGELOG.md) · [Licenses and corresponding source](docs/THIRD-PARTY.md)
+[简体中文](README.zh-CN.md) · [RC3 downloads](https://github.com/lemonxiny55/g-helper-linux/releases/tag/v1.0.101-jammy.1-rc.3) · [Changelog](docs/CHANGELOG.md) · [Validation](docs/VALIDATION.md) · [Licenses and source](docs/THIRD-PARTY.md)
 
 Unofficial Ubuntu 22.04 amd64 compatibility release of G-Helper Linux v1.0.101. Credits go to **utajum and G-Helper
 Linux contributors** and **seerge and the original G-Helper contributors**.
 The desktop launcher starts in a Bubblewrap sandbox. A new account starts
-without auto-apply or imported tuning. Installation gives no user hardware
-write access.
+with hardware writes disabled and the system CPU frequency ceiling. The
+package contains no personal fan curves, charge targets, or CPU frequency setting.
 
 ## Install and grant optional access
 
-From the folder containing the two release assets:
+From the download folder, verify the asset hashes and install the DEB. Download
+the corresponding source archive as well for `sha256sum` to check both files.
 
 ```sh
-sha256sum -c 'ghelper-jammy_1.0.101-1+jammy5~rc1_amd64.deb.sha256'
-sudo apt install './ghelper-jammy_1.0.101-1+jammy5~rc1_amd64.deb'
+sha256sum -c SHA256SUMS
+sudo apt install './ghelper-jammy_1.0.101-1+jammy5.rc3_amd64.deb'
 ```
 
 Open **G-Helper (Jammy)** from the application menu. To grant access, run the
@@ -33,9 +34,14 @@ The launcher mounts only the authorized attributes writable. Fan curve
 writes target the ASUS `asus_custom_fan_curve` device and battery writes
 target only `charge_control_end_threshold`.
 
+With fan access and the applicable mode's fan auto-apply setting enabled,
+G-Helper applies its saved curve when the app starts. Enable **Run on startup**
+to start the app on desktop login. Opening the app keeps the current performance mode.
+
 The Balanced CPU ceiling is a separate opt-in for `amd-pstate-epp` systems
 with a Balanced platform profile. Enable it for your account, then enter a
-value in MHz in the performance panel and choose **Apply**.
+value in MHz in the performance panel and choose **Apply**. Granting access
+alone leaves the existing system ceiling in effect.
 
 ```sh
 sudo ghelper-jammy-access enable-cpu "$(id -un)"
@@ -63,17 +69,22 @@ sudo ghelper-jammy-access disable
 sudo apt purge ghelper-jammy
 ```
 
-The package removes its permission records, udev rules and boot services.
+Removal and downgrade to an older package without CPU control restore the
+ceilings managed by the CPU service and revoke its grant. Purge also removes
+the other package-managed permissions, rules, and boot services.
 The personal data directory `~/.local/state/ghelper-jammy` can be backed up
 and removed separately if you choose. To roll back the package, install a
 previous verified DEB and read its permission instructions.
 
 ## Verification boundary
 
-Only the local build preceding this preview was tested on real hardware:
-**ASUS TUF A16 FA607PV, Ubuntu 22.04.5 LTS amd64, Linux 6.8 and glibc 2.35**.
-The portable preview uses an isolated package test. Other platform drivers,
-fan and battery topologies, distributions and architectures are not validated.
+The equivalent local RC3 features were physically validated on one **ASUS
+TUF A16 FA607PV** with Ubuntu 22.04.5 LTS amd64, Linux 6.8.0-149-generic and
+glibc 2.35. A normal boot restored the saved 4000 MHz ceiling in Balanced.
+In one TurtleBot3 Gazebo run with Nav2 and RViz, the 4.0 GHz setting lowered
+mean CPU temperature by 10.2 °C, CPU package power by 43.8%, and CPU fan speed
+by 22.8%. The Gazebo real-time factor stayed near 1.0. These measurements
+describe that scene and laptop. See the [validation record](docs/VALIDATION.md).
 
 The launcher does not offer PPT writes, writable profile/Boost controls,
 GPU changes, undervolting or direct EC access. PPT and firmware rollback were

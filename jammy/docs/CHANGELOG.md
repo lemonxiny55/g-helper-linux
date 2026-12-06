@@ -1,5 +1,26 @@
 # Jammy changelog / Jammy 更新记录
 
+## 1.0.101-1+jammy5~rc3 · 2026-12-06
+
+- Restore opted-in ASUS fan curves at app startup for the current mode.
+  The launcher supports desktop autostart and startup avoids the full mode switch.
+- Add an opt-in Balanced CPU maximum-frequency control for `amd-pstate-epp`.
+  The main window can save a ceiling for boot or restore the previous ceilings.
+  Other modes release the RC3 ceiling. Fresh installations keep system limits.
+- Scope the CPU service to an administrator-selected account, verify per-policy
+  writes and rollback, and preserve opted-in settings on a compatible upgrade.
+- Record normal-boot CPU ceiling readback on the test laptop and the TurtleBot3
+  comparison in [Validation](VALIDATION.md).
+
+### 中文
+
+- 修复启动后按当前性能档自动应用已授权、已启用的 ASUS 风扇曲线。桌面自启动
+  走独立的风扇恢复路径，保留当前性能档。
+- 为 `amd-pstate-epp` 添加独立授权的均衡档 CPU 频率上限。可从主窗口保存开机上限，
+  也可恢复原上限。切出均衡档时释放限频。新安装使用系统上限。
+- 限频服务只接受管理员指定的账户，逐项确认应用和回滚，兼容版本升级保留授权设置。
+- [验证记录](VALIDATION.md) 收录了正常开机后的限频读回确认及 TurtleBot3 仿真对照。
+
 ## 1.0.101-1+jammy5~rc1 · 2026-11-29
 
 - Imported upstream v1.0.101 with its history and notices. Kept the Jammy

@@ -1,6 +1,6 @@
 # Copyright, notices and corresponding source
 
-The release changes G-Helper Linux v1.0.101 as of 2026-11-29. G-Helper Linux
+The RC3 release changes G-Helper Linux v1.0.101 as of 2026-12-06. G-Helper Linux
 by utajum and contributors, and the original G-Helper by seerge and
 contributors, are distributed under GNU GPL version 3. Keep the upstream
 README credits, history, license and individual file notices. Use this

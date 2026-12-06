@@ -26,7 +26,7 @@ desktop-file-validate "$p/ghelper-jammy-autostart.desktop"
 install -Dm644 "$p/ghelper-jammy-autostart.desktop" "$stage/etc/xdg/autostart/ghelper-jammy.desktop"
 install -Dm644 "$root/install/ghelper.png" "$stage/usr/share/icons/hicolor/256x256/apps/ghelper-jammy.png"
 install -Dm644 "$root/LICENSE" "$stage/usr/share/doc/ghelper-jammy/copyright"
-for doc in THIRD-PARTY.md SOURCE-REFERENCES.tsv CHANGELOG.md; do
+for doc in THIRD-PARTY.md SOURCE-REFERENCES.tsv CHANGELOG.md VALIDATION.md RELEASE-NOTES.md; do
     install -Dm644 "$root/jammy/docs/$doc" "$stage/usr/share/doc/ghelper-jammy/$doc"
 done
 for guide in README.md README.zh-CN.md; do
